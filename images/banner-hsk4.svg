@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 320">
+  <defs>
+    <linearGradient id="g4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#282E42"/>
+      <stop offset="100%" stop-color="#4A2A3B"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="320" fill="url(#g4)"/>
+  <circle cx="640" cy="96" r="56" fill="#F2A93B"/>
+  <circle cx="662" cy="84" r="46" fill="#3B2C40"/>
+  <!-- Golden scroll & calligraphy clouds -->
+  <path d="M0 250 Q200 180 420 238 Q620 188 800 236 L800 320 L0 320 Z" fill="#E5483A" opacity="0.88"/>
+  <g fill="#FFF5E2" opacity="0.22">
+    <path d="M70 112 Q95 82 140 94 Q175 74 214 96 Q244 96 244 122 L80 122 Z"/>
+    <path d="M340 82 Q364 56 404 66 Q436 50 470 68 Q496 68 496 92 L348 92 Z"/>
+  </g>
+  <g transform="translate(150 130)">
+    <rect x="0" y="18" width="164" height="92" rx="12" fill="#FFF7E8"/>
+    <rect x="-12" y="10" width="16" height="108" rx="8" fill="#F2A93B"/>
+    <rect x="160" y="10" width="16" height="108" rx="8" fill="#F2A93B"/>
+    <rect x="26" y="38" width="44" height="44" rx="8" fill="#E5483A" opacity="0.9"/>
+    <line x1="86" y1="46" x2="140" y2="46" stroke="#1E2430" stroke-width="6" stroke-linecap="round"/>
+    <line x1="86" y1="68" x2="132" y2="68" stroke="#1E8A72" stroke-width="6" stroke-linecap="round"/>
+    <line x1="86" y1="90" x2="142" y2="90" stroke="#1E2430" stroke-width="6" stroke-linecap="round"/>
+  </g>
+</svg>

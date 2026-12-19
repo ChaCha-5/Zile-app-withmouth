@@ -1,0 +1,2883 @@
+// ZìLè 3 · study path, sessions and settings
+(function () {
+  'use strict';
+
+  const C = window.ZileCurriculum;
+  const S = window.ZileStore;
+  const A = window.ZileAudio;
+  const P = window.ZilePictographs;
+  const VIS = window.ZileVisual;
+  const W = window.ZileStrokeWriter;
+  const V = window.ZileVoicePractice;
+  const M = window.ZileMouthAnimator;
+  const FX = window.ZileFX;
+
+  const mainEl = document.getElementById('main-content');
+  const modalRoot = document.getElementById('modal-root');
+  const toastRoot = document.getElementById('toast-root');
+  const bottomNav = document.getElementById('bottom-nav');
+
+  let activeTab = 'learn'; // 'learn' | 'review' | 'lab' | 'library' | 'stats'
+  let activeSession = null; // lesson | srs-flash | srs-quiz | story
+  let activeMouthCtrl = null;
+  let swStatus = 'checking';
+  let openChapters = new Set();
+  let labSlots = [];
+  let labResult = null;
+  let labShowAllTiles = false;
+  let libMode = 'core'; // 'core' | 'explore' | 'atlas'
+  let activeExploreColId = null;
+  let atlasBand = 'foundation'; // 'foundation' | 'practical' | 'extend'
+  let atlasLimit = 120;
+  let libFilter = 'all';
+  let libSearch = '';
+  let libLimit = 90;
+  let deferredInstallPrompt = null;
+  let storyPlayState = { playing: false, lineIdx: -1, stopFlag: false };
+
+  if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js')
+        .then(() => {
+          swStatus = 'ready';
+          if (activeTab === 'stats' && !activeSession && !modalState) renderStatsTab();
+        })
+        .catch(() => {
+          swStatus = 'error';
+        });
+    });
+  } else {
+    swStatus = location.protocol === 'file:' ? 'file' : 'unsupported';
+  }
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    if (activeTab === 'stats' && !activeSession && !modalState) render();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    if (FX) FX.fireworks(4);
+    showToast('ติดตั้ง ZìLè v2.5 ลงเครื่องสำเร็จแล้ว! 🎆');
+    if (activeTab === 'stats' && !activeSession && !modalState) renderStatsTab();
+  });
+
+  document.addEventListener('zile-open-mouth-trainer', () => {
+    openMouthTrainerModal();
+  });
+
+  document.addEventListener('zile-voices-ready', () => {
+    if (activeTab === 'stats' && !activeSession && !modalState) render();
+  });
+
+  // ==================== HELPERS ====================
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function shuffle(arr) {
+    const a = [...arr];
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  function stripToneMarks(str) {
+    return (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastRoot.innerHTML = `<div class="toast">${esc(msg)}</div>`;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastRoot.innerHTML = ''; }, 2600);
+  }
+
+  function stopStoryPlayback() {
+    storyPlayState.stopFlag = true;
+    storyPlayState.playing = false;
+    storyPlayState.lineIdx = -1;
+    A.stop();playToken++;
+  }
+
+  const Q=window.ZilePractice;
+  const icons = name=>`<svg aria-hidden="true" class="ic"><use href="#i-${name}"/></svg>`;
+  const keys=(C.ALL_ITEMS||C.ITEMS).map(i=>i.id);
+  const media=matchMedia('(prefers-color-scheme: dark)');
+  const kinds={learn:'เรียนคำศัพท์',apply:'ฝึกใช้คำ',check:'ทดสอบสะสม'};
+  const skillLabels={listen:'ฟัง',meaning:'อ่านความหมาย',thai_to_hanzi:'แปลไทยเป็นจีน',pinyin:'เลือกพินอิน',tones:'วรรณยุกต์',assembly:'ประกอบคำ',match:'จับคู่',cloze:'เติมคำ',recall:'พิมพ์พินอิน',sentence:'เรียงประโยค',visual_pick:'เลือกภาพช่วยจำ',picto_to_hanzi:'ดูภาพทายอักษร',visual_match:'จับคู่ภาพ-อักษร',visual_fusion:'ประกอบภาพเป็นคำ'};
+  function uiPrefs(){
+    const {theme,quiet,focusMode}=S.getState().settings;
+    document.documentElement.classList.toggle('focus-mode',focusMode);
+    const dark=theme==='dark'||(theme==='system'&&media.matches);
+    document.documentElement.dataset.theme=dark?'dark':'light';
+    document.documentElement.classList.toggle('quiet',quiet);
+    document.querySelector('meta[name=theme-color]').content=dark?'#151c23':'#fbfaf7';
+    for(const [id,on,label,icon] of [['theme',dark,'โหมดมืด',dark?'sun':'moon'],['quiet',quiet,'โหมดเงียบ',quiet?'mute':'sound']]){
+      const el=document.getElementById('btn-'+id);
+      el.innerHTML=icons(icon);
+      el.setAttribute('aria-pressed',on);
+      el.title=(on?'ปิด':'เปิด')+label;
+    }
+  }
+  media.addEventListener?.('change',uiPrefs);
+  function storageStatus(){document.querySelector('#storage-warning').classList.toggle('hidden',!S.storageError());}
+  window.addEventListener('zile-storage',storageStatus);
+  storageStatus();
+  function getNextRecommendedLevel(){
+    const st=S.getState();
+    if(st.resume && S.isLevelUnlocked(st.resume.n))return C.getLevel(st.resume.n);
+    return C.LEVELS.find(l=>l.num>st.placedOutThrough&&!st.completedLevels.includes(l.num))||
+      C.LEVELS.find(l=>!st.completedLevels.includes(l.num))||null;
+  }
+  function getWeak(){
+    const m=S.getState().mistakes;
+    return Object.keys(m).sort((a,b)=>m[b]-m[a]);
+  }
+  const pct=(n,total)=>Math.round(n*100/Math.max(1,total));
+  function goalHTML(){
+    const {goal}=S.getState().settings, d=S.today();
+
+    const days=S.getLast7DaysActivity();
+    return `<section class="sidecard goal-card">
+      <div class="row-between"><h3>${icons('goal')} เป้าหมายวันนี้</h3>
+        <select class="goal-select" aria-label="เป้าหมายจำนวนข้อต่อวัน" id="daily-goal">${[3,6,12,18,30].map(n=>`<option value="${n}" ${n===goal?'selected':''}>${n} ข้อ</option>`).join('')}</select>
+      </div>
+      <div class="goal-data"><div class="ring" style="--ratio:${Math.min(100,pct(d.total,goal))}%"><b>${Math.min(100,pct(d.total,goal))}%</b></div>
+        <div><strong>${d.total>=goal?'ถึงเป้าแล้ว!':`${d.total} / ${goal} ข้อ`}</strong><small>${d.total>=goal?'พักได้เลย แล้วเจอกันพรุ่งนี้':d.total?'ค่อย ๆ ฝึกตามจังหวะของคุณ':'เริ่มฝึกข้อแรกของวันนี้'}</small></div>
+      </div>
+      <div class="week">${days.map(day=>`<span class="${day.isToday?'now':''} ${day.count?'hit':''}" title="${day.date} · ${day.count} ข้อ">${day.label}<i>${day.count?icons('check'):''}</i></span>`).join('')}</div>
+    </section>`;
+  }
+  function wordHTML(lv){
+    const day=Math.floor((Date.now()-new Date().getTimezoneOffset()*60000)/86400000);
+    const art=C.ITEMS.filter(i=>i.artImage && i.levelNum<=(lv?.num||500)+7);
+    const known=C.ITEMS.filter(i=>S.getState().srs[i.id]);
+    const choices=known.length>5 && day%2===0?known:art;
+    const pool=choices.length?choices:lv?.items||C.ITEMS;
+    const word=pool[day%pool.length];
+    return `<section class="sidecard daily-word"><div class="row-between"><h3>${icons('card')} คำศัพท์ประจำวัน</h3>
+      <button class="icon-btn-sm" data-action="speak" data-text="${esc(word.hanzi)}" aria-label="ฟังเสียงคำศัพท์ประจำวัน">${icons('sound')}</button></div>
+      <button class="featured" data-action="open-detail" data-id="${word.id}">
+       ${word.artImage?`<img alt="" src="${word.artImage}">`:P.renderSVG(word.hanzi,{size:94})}
+       <span><b lang="zh-Hans" style="font-size:${word.hanzi.length>2?26:37}px">${word.hanzi}</b><em>${word.pinyin}</em>${esc(word.meaning.split('/')[0])}</span>
+      </button></section>`;
+  }
+  let chapterInit=false;
+  function renderLearnTab(){
+    const st=S.getState(),next=getNextRecommendedLevel();
+    const tier=st.activeTier,due=S.getDueItems(keys).length;
+    const isResume=!!st.resume&&st.resume.n===next?.num;
+    const chapter=next&&C.CHAPTERS.find(c=>c.id===next.chapterId);
+    const chapters=C.CHAPTERS.filter(c=>c.tierId===tier);
+    if(!chapterInit && chapters.length){
+      openChapters.add(chapter?.tierId===tier?chapter.id:chapters[0].id);chapterInit=true;
+    }
+    const heroTitle=!next?'ครบทั้ง 500 เลเวลแล้ว':next.num===1?'ก้าวแรกกับอักษรจีน':next.kind==='learn'?next.title:next.kind==='check'?'เรียงประโยคจีน':next.title;
+    const sub=!next?'กลับมาฝึกคำที่เคยพลาดได้ทุกวัน':next.num===1?'รู้จัก คน ปาก ไฟ ภูเขา แล้วต่อเป็นคำใหม่':
+      next.kind==='check'?'ทบทวนหลายบท แล้วลองแต่งประโยค':next.items.slice(0,4).map(i=>i.hanzi).join('  ·  ');
+    const hero=`<section class="landscape">
+      <div class="mountains" style="background-image:url('${chapter?.banner||'./images/unit-1.jpg'}')"></div>
+      <div class="hero-words">
+      <div class="kicker">${next?`${next.tierBadge} <span></span> เลเวล ${next.num} <span></span> ${kinds[next.kind]}`:'恭喜你'}</div>
+      <h2>${esc(heroTitle)}</h2><p>${esc(sub)}</p>
+      <button class="btn btn-primary start" ${next?`data-action="start-level" data-level="${next.num}"`:'data-action="go-tab" data-tab="review"'}>${icons('play')}${!next?'ทบทวนคำศัพท์':isResume?'เรียนต่อจากที่ค้าง':next.num===1?'เริ่มเรียน':'เรียนต่อ'}</button></div></section>`;
+    const pills=C.TIERS.map(t=>`<button data-action="select-tier" data-tier="${t.id}" aria-pressed="${tier===t.id}">${t.badge}</button>`).join('');
+    const head=`<div class="course-head row-between"><h2>เส้นทางการเรียน</h2><span>ผ่านแล้ว <b>${st.completedLevels.length} / 500</b> เลเวล</span></div>
+      <div class="track"><i style="width:${st.completedLevels.length/5}%"></i></div>
+      <div class="bands">${pills}<button data-action="select-tier" data-tier="stories" aria-pressed="${tier==='stories'}">${icons('learn')} นิทาน</button></div>`;
+    const path=chapters.map(ch=>{
+      const expanded=openChapters.has(ch.id);
+      const done=ch.levels.filter(l=>st.completedLevels.includes(l.num)).length;
+      const bonusList=C.getChapterBonus?C.getChapterBonus(ch.id):[];
+      return `<section class="unit ${expanded?'open':''}"><button class="unit-heading" aria-expanded="${expanded}" data-action="toggle-chapter" data-chapter="${ch.id}">
+        ${ch.number<=5?`<img src="${ch.banner}" alt="" loading="lazy">`:`<span class="unit-stamp" lang="zh-Hans" aria-hidden="true">${ch.levels[0].items[0].hanzi.slice(0,2)}</span>`}
+        <div><small>บทที่ ${ch.number} · เลเวล ${ch.levels[0].num}–${ch.levels.at(-1).num}</small><b>${esc(ch.title)}</b></div>
+        <span>${done}/${ch.levels.length}</span>${icons('down')}</button>
+        ${expanded?ch.levels.map(l=>{
+          const complete=st.completedLevels.includes(l.num),current=next?.num===l.num,locked=!S.isLevelUnlocked(l.num);
+          const status=complete?'ผ่านแล้ว':locked?'ยังล็อก':current?'เริ่มฝึก':l.num<=st.placedOutThrough?'ข้ามไว้':'ฝึกได้';
+          return `<button class="step ${current?'current':''} ${complete?'passed':''} ${locked?'locked':''}" data-action="start-level" data-level="${l.num}" ${locked?'data-locked="1"':''}>
+            <span class="step-num">${l.num}</span>
+            <div><b>${esc(l.num===1?'คน ปาก ไฟ และภูเขา':l.title)}</b>
+            <small>${l.kind==='check'?`${l.items.length} คำในชุด · 9 ข้อ`:l.items.slice(0,4).map(i=>i.hanzi).join(' · ')}${complete&&st.attempts[l.num]?`　ดีที่สุด ${st.attempts[l.num].best}%`:''}</small></div>
+            <span class="status"><span>${status}</span>${icons(complete?'check':locked?'lock':l.kind==='check'?'trophy':'play')}</span></button>`;
+        }).join('')+(bonusList.length?`<div class="bonus-bar"><span>✨ คำเสริม &amp; รากศัพท์ประจำบทนี้ (+${bonusList.length} คำ)</span><div style="display:flex;gap:6px;"><button class="btn btn-soft btn-sm" data-action="chapter-visual-game" data-chapter="${ch.id}">🎨 เล่นเกมภาพ</button><button class="btn btn-outline btn-sm" data-action="go-chapter-lib" data-chapter="${ch.id}">เปิดดู</button></div></div>`:''):''}</section>`;
+    }).join('');
+    const tools=`<div class="sidecard shortcuts">
+      ${due?`<button data-action="go-tab" data-tab="review">${icons('review')} ถึงเวลาทบทวน ${due} คำ</button>`:''}
+      <button data-action="start-visual-mode">${icons('pic')} ฝึกด้วยภาพ (Chineasy)</button>
+      <button data-action="open-mouth-trainer">${icons('sound')} รูปปาก &amp; ลิ้น</button>
+      <button data-action="quick">${icons('bolt')} ฝึก ${Math.min(3,due||Object.keys(st.srs).length||3)} คำ</button>
+      <button data-action="open-placement">${icons('trophy')} วัดระดับ</button>
+      <button data-action="open-tone-guide">${icons('tone')} วรรณยุกต์จีน</button></div>`;
+    mainEl.innerHTML=`<div class="dashboard">${hero}<div class="journey">${head}${tier==='stories'?renderStoriesListHTML():path}</div>
+      <aside>${goalHTML()}${tools}${wordHTML(next)}</aside></div>`;
+  }
+  function drill(ids) {
+    if(!ids.length)return;
+    const items=ids.map(id=>C.getItem(id)).filter(Boolean);
+    const questions=Q.build({kind:'review',items:items.slice(0,6)});
+    // Encourage active recall once the learner has already identified a word.
+    let mature=-1;
+    questions.forEach((q,i)=>{if(S.getState().srs[q.item.id]?.reps>0)mature=i;});
+    if(mature>=0)questions[mature]=Q.question('recall',questions[mature].item,items);
+    beginQuiz(questions);
+  }
+
+  function updateHUD() {
+    const st = S.getState();
+    document.getElementById('hud-streak').textContent = S.getActiveStreak();
+    document.getElementById('hud-xp').textContent = st.xp || 0;
+
+    const allIds = (C.ALL_ITEMS || C.ITEMS).map((i) => i.id);
+    const dueCount = S.getDueItems(allIds).length;
+    const badge = document.getElementById('nav-due-badge');
+    if (dueCount > 0) {
+      badge.textContent='';badge.title='พร้อมทบทวน';
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === activeTab && !activeSession);
+    });
+    document.querySelectorAll('.nav-item').forEach(b=>b.setAttribute('aria-current',b.classList.contains('active')?'page':'false'));
+    bottomNav.classList.toggle('hidden', Boolean(activeSession));
+  }
+
+  // ==================== REUSABLE RICH STUDY CARD ====================
+  function renderStudyCardHTML(item, opts = {}) {
+    const st = S.getState();
+    const opacity = typeof opts.opacity === 'number' ? opts.opacity : st.settings.overlayOpacity;
+    const visualMode = opts.visualMode || 'picto';
+    const showTrace = Boolean(opts.showTrace);
+    const traceCharIdx = opts.traceCharIdx || 0;
+    const showMouth = Boolean(opts.showMouth);
+    const toneColors = st.settings.showToneColors;
+    const thaiRead = st.settings.showThaiPhonetic;
+
+    const pinyinHTML = C.colorizePinyinHTML(item.pinyin, item.tones, toneColors);
+    const hanziHTML = C.colorizeHanziHTML(item.hanzi, item.tones, toneColors);
+    const hanziChars = W.extractHanziChars(item.hanzi);
+
+    const typePillLabel =
+      item.isExplore
+        ? `🧭 สำรวจต่อยอด · ${item.collectionTitle || 'เลือกเก็บฝึกเอง'}`
+        : item.type === 'idiom'
+        ? `🏮 สำนวนจีน 4 พยางค์ · ${item.tierBadge}`
+        : item.type === 'block'
+        ? `🧱 รากศัพท์ภาพ · ${item.tierBadge}`
+        : `✨ คำประสม · ${item.tierBadge}`;
+
+    let visualSection = '';
+    if (item.type === 'block') {
+      const hasArt = Boolean(item.artImage);
+      const hasPicto = P.has(item.hanzi);
+      const hasScene = Boolean(!hasPicto && VIS && VIS.resolveSceneKey(item));
+      const toggleTabs = hasArt
+        ? `
+          <div class="visual-mode-tabs">
+            <button class="visual-mode-btn ${visualMode === 'picto' ? 'active' : ''}" data-action="set-visual-mode" data-mode="picto">🎨 ภาพซ้อนอักษร</button>
+            <button class="visual-mode-btn ${visualMode === 'art' ? 'active' : ''}" data-action="set-visual-mode" data-mode="art">🖼️ ภาพประกอบ</button>
+          </div>
+        `
+        : '';
+
+      if (hasArt && visualMode === 'art') {
+        visualSection = `
+          ${toggleTabs}
+          <div class="picto-stage" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
+            <img class="art-img" src="${esc(item.artImage)}" alt="${esc(item.meaning)}" />
+            <div class="art-char-badge">${hanziHTML}</div>
+          </div>
+        `;
+      } else if (hasScene) {
+        visualSection = `
+          <div class="picto-stage" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
+            ${VIS.renderPurePicture(item, { size: 210 })}
+            <div class="art-char-badge">${hanziHTML}</div>
+          </div>
+        `;
+      } else {
+        visualSection = `
+          ${toggleTabs}
+          <div class="picto-stage" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
+            ${P.renderSVG(item.hanzi, { opacity: opacity / 100, size: 210 })}
+          </div>
+          ${
+            hasPicto
+              ? `
+                <div class="opacity-control">
+                  <span>อักษรล้วน</span>
+                  <input type="range" min="0" max="100" value="${opacity}" data-action="overlay-slider" aria-label="ปรับความชัดภาพซ้อนอักษร" />
+                  <span>ภาพซ้อน</span>
+                </div>
+              `
+              : ''
+          }
+        `;
+      }
+    } else {
+      const artBlock = item.artImage
+        ? `
+          <div class="picto-stage" style="width:190px;height:190px;margin-bottom:10px;" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
+            <img class="art-img" src="${esc(item.artImage)}" alt="${esc(item.meaning)}" />
+            <div class="art-char-badge">${hanziHTML}</div>
+          </div>
+        `
+        : VIS && VIS.isStrongPictureItem(item)
+        ? `
+          <div class="picto-stage" style="width:184px;height:184px;margin-bottom:10px;" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
+            ${VIS.renderPurePicture(item, { size: 184 })}
+            <div class="art-char-badge">${hanziHTML}</div>
+          </div>
+        `
+        : '';
+
+      const eqChips = (item.parts || [])
+        .map((partChar, idx) => {
+          const partItem = C.getByHanzi(partChar);
+          const partMeaning = partItem ? partItem.meaning.split('/')[0].trim() : '';
+          const miniVisual = P.has(partChar)
+            ? `<div class="eq-mini-svg">${P.renderSVG(partChar, { opacity: 0.85, size: 42 })}</div>`
+            : `<div style="font-family:var(--font-zh);font-size:26px;font-weight:800;line-height:42px;">${esc(partChar)}</div>`;
+          const plus = idx < item.parts.length - 1 ? '<span class="eq-plus">+</span>' : '';
+          return `
+            <button type="button" class="eq-chip" data-action="peek-part" data-hanzi="${esc(partChar)}" title="แตะฟังเสียง ${esc(partChar)}">
+              ${miniVisual}
+              ${partMeaning ? `<span class="eq-meaning">${esc(partMeaning)}</span>` : ''}
+            </button>
+            ${plus}
+          `;
+        })
+        .join('');
+
+      const bigSize = item.hanzi.length >= 4 ? '42px' : item.hanzi.length === 3 ? '48px' : '56px';
+      const hasVisualBadge = Boolean(artBlock);
+      visualSection = `
+        ${artBlock}
+        <div class="compound-visual-box">
+          ${!hasVisualBadge ? `<div class="compound-big-hanzi" style="font-size:${bigSize};cursor:pointer;" data-action="speak" data-text="${esc(item.hanzi)}">${hanziHTML}</div>` : ''}
+          ${eqChips ? `<div class="equation-row">${eqChips}</div>` : ''}
+        </div>
+      `;
+    }
+
+    // Real Hanzi Writer Stroke Studio Panel
+    const safeCharIdx = Math.min(traceCharIdx, Math.max(0, hanziChars.length - 1));
+    const activeStrokeChar = hanziChars[safeCharIdx] || item.hanzi[0];
+    const charPickers = hanziChars.length > 1
+      ? `<div class="char-picker-row">${hanziChars.map((ch, i) => `<button type="button" class="char-pick-btn ${i === safeCharIdx ? 'active' : ''}" data-action="stroke-pick-char" data-idx="${i}">${esc(ch)}</button>`).join('')}</div>`
+      : '';
+
+    const traceHTML = showTrace
+      ? `
+        <div class="trace-panel">
+          <div style="font-size:13px;font-weight:800;color:var(--ink);">✍️ ฝึกเขียน "${esc(activeStrokeChar)}"</div>
+          ${charPickers}
+          <div id="stroke-writer-mount"></div>
+          <div id="stroke-writer-status" class="hw-status">กำลังเตรียมข้อมูลลำดับขีด...</div>
+          <div style="display:flex;gap:7px;flex-wrap:wrap;justify-content:center;">
+            <button type="button" class="btn btn-primary btn-sm" data-action="stroke-animate">▶️ ดูลำดับขีด</button>
+            <button type="button" class="btn btn-jade btn-sm" data-action="stroke-quiz">✍️ ฝึกเขียนตรวจขีดจริง</button>
+            <button type="button" class="btn btn-soft btn-sm" data-action="toggle-trace">ปิด</button>
+          </div>
+        </div>
+      `
+      : '';
+
+    const noteTitle =
+      item.type === 'idiom'
+        ? '🏮 ที่มาและความหมายสำนวน'
+        : item.type === 'block'
+        ? '💡 ภาพช่วยจำ'
+        : '🧩 สูตรการประกอบคำ & เคล็ดลับจำ';
+    const noteBody = item.note || item.story || item.formulaNote;
+
+    const exHTML = item.example && item.example.zh
+      ? `
+        <div class="example-box">
+          <div>
+            <div class="example-zh">${esc(item.example.zh)}</div>
+            <div class="example-py">${esc(item.example.pinyin)}</div>
+            <div class="example-th">${esc(item.example.th)}</div>
+          </div>
+          <button type="button" class="icon-btn-sm" data-action="speak" data-text="${esc(item.example.zh)}" title="ฟังประโยคตัวอย่าง">🔊</button>
+        </div>
+      `
+      : '';
+
+    // Reverse Radical Tree: show words built from this single character!
+    let usedInHTML = '';
+    if (Array.from(item.hanzi).length === 1) {
+      const family = C.getUsedIn(item.hanzi).slice(0, 8);
+      if (family.length > 0) {
+        usedInHTML = `
+          <div class="used-in-box">
+            <strong>🌳 คำที่ต่อยอดจาก "${esc(item.hanzi)}"</strong>
+            <div class="used-in-chips">
+              ${family.map((f) => `<button type="button" class="hanzi-chip" data-action="open-detail" data-id="${esc(f.id)}" style="cursor:pointer;">${esc(f.hanzi)} <span style="font-family:var(--font-th);font-size:11px;color:var(--ink-muted);">${esc(f.meaning.split('/')[0].trim())}</span></button>`).join('')}
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    return `
+      <div class="study-card">
+        <div class="row-between study-heading"><span class="card-type-pill ${item.type}">${typePillLabel}</span>
+        <button class="icon-btn-sm bookmark" data-action="star" aria-pressed="${st.stars.includes(item.id)}" aria-label="ติดดาว" title="ติดดาว" data-id="${item.id}">${icons('star')}</button></div>
+        ${visualSection}
+        <div class="pinyin-big">${pinyinHTML}</div>
+        ${thaiRead && item.thaiRead ? `<span class="thai-read-badge">เทียบเสียงไทย: ${esc(item.thaiRead)}</span>` : ''}
+        <div class="meaning-big">${esc(item.meaning)}</div>
+
+        <div class="audio-row">
+          <button type="button" class="audio-btn" data-action="speak" data-text="${esc(item.hanzi)}">🔊 ฟังปกติ</button>
+          <button type="button" class="audio-btn slow" data-action="speak-slow" data-text="${esc(item.hanzi)}">🐢 ฟังช้า</button>
+          <button type="button" class="audio-btn mouth ${showMouth ? 'active' : ''}" data-action="toggle-mouth">👄 ${showMouth ? 'ซ่อนปาก/ลิ้น' : 'ปากและลิ้น'}</button>
+          <button type="button" class="audio-btn trace" data-action="toggle-trace">✍️ ${showTrace ? 'ซ่อนเขียน' : 'ลำดับขีด'}</button>
+        </div>
+
+        ${noteBody ? `<div class="story-box"><strong>${noteTitle}</strong>${esc(noteBody)}</div>` : ''}
+        ${exHTML}
+        ${showMouth ? '<div id="mouth-animator-mount" style="width:100%;"></div>' : ''}
+        ${V.panel()}
+        ${traceHTML}
+        ${usedInHTML}
+      </div>
+    `;
+  }
+
+  function mountActiveMouthAnimator(item, sylIdx = 0) {
+    if (!M || !item) return;
+    M.destroy();
+    activeMouthCtrl = null;
+    setTimeout(() => {
+      const mount = document.getElementById('mouth-animator-mount');
+      if (!mount) return;
+      activeMouthCtrl = M.mount('mouth-animator-mount', item.hanzi, item.pinyin, { sylIdx, autoPlay: true });
+      mount.scrollIntoView({ block: 'nearest' });
+    }, 30);
+  }
+
+  function mountActiveStrokeWriter(item, charIdx = 0) {
+    const chars = W.extractHanziChars(item.hanzi);
+    const ch = chars[Math.min(charIdx, Math.max(0, chars.length - 1))] || item.hanzi[0];
+    setTimeout(() => {
+      const mount=document.getElementById('stroke-writer-mount');
+      if(!mount)return;
+      W.mount('stroke-writer-mount', ch, { statusElId: 'stroke-writer-status' });
+      mount.closest('.trace-panel')?.scrollIntoView({block:'nearest'});
+    }, 30);
+  }
+
+  // ==================== GRADED STORIES LIST & READER ====================
+  function renderStoriesListHTML() {
+    const st = S.getState();
+    const cards = C.STORIES.map((story) => {
+      const done = st.completedStories.includes(story.id);
+      return `
+        <button class="story-card-item" data-action="start-story" data-story="${esc(story.id)}">
+          <img class="story-thumb" src="${esc(story.banner)}" alt="${esc(story.titleTh)}" loading="lazy" />
+          <div class="story-meta">
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+              <span class="compound-count-chip" style="background:var(--red-soft);color:var(--red);">${esc(story.badge)}</span>
+              ${done ? '<span class="compound-count-chip">✓ อ่านแล้ว</span>' : ''}
+            </div>
+            <div style="font-family:var(--font-zh);font-size:17px;font-weight:800;color:var(--ink);">${esc(story.titleZh)}</div>
+            <div style="font-size:14px;font-weight:700;color:var(--ink);">${esc(story.titleTh)}</div>
+            <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">${esc(story.subtitle)} · ${story.lines.length} ประโยค</div>
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    return `
+      <div style="margin-bottom:10px;">
+        <strong style="font-size:16px;">📖 นิทานและบทสนทนาแบ่งระดับ (HSK 1–4)</strong>
+        <div style="font-size:12.5px;color:var(--ink-muted);">ฝึกอ่านและฟังภาษาจีนในบริบทจริง พร้อมคำแปล พินอิน และคำถามวัดความเข้าใจ</div>
+      </div>
+      ${cards}
+    `;
+  }
+
+  function startStory(storyId) {
+    const story = C.STORIES.find((x) => x.id === storyId);
+    if (!story) return;
+    stopStoryPlayback();
+    A.playSfx('tap');
+    activeSession = {
+      mode: 'story',
+      story,
+      showPinyin: true,
+      showThai: true,
+      answers: {}, // qIdx -> pickedIdx
+      completed: S.getState().completedStories.includes(storyId)
+    };
+    render();
+    top();
+  }
+
+  function playFullStorySequential() {
+    if (!activeSession || activeSession.mode !== 'story') return;
+    stopStoryPlayback();
+    const lines = activeSession.story.lines;
+    if(S.getState().settings.quiet)return showToast('ปิดโหมดเงียบเพื่อฟังเสียง');
+    const playing=storyPlayState = { playing: true, lineIdx: 0, stopFlag: false };
+
+    function speakNext(idx) {
+      if (playing!==storyPlayState || storyPlayState.stopFlag || !activeSession || activeSession.mode !== 'story') return;
+      if (idx >= lines.length) {
+        storyPlayState = { playing: false, lineIdx: -1, stopFlag: false };
+        render();
+        return;
+      }
+      storyPlayState.lineIdx = idx;
+      render();
+      A.speak(lines[idx].zh, {
+        onEnd: () => {
+          if (!storyPlayState.stopFlag) {
+            setTimeout(() => speakNext(idx + 1), 360);
+          }
+        }
+      });
+    }
+    speakNext(0);
+  }
+
+  function renderStorySession() {
+    const sess = activeSession;
+    const story = sess.story;
+
+    const vocabChips = (story.vocab || [])
+      .map((w) => {
+        const found = C.getByHanzi(w);
+        if (found) {
+          return `<button class="hanzi-chip" data-action="open-detail" data-id="${esc(found.id)}" style="cursor:pointer;">${esc(w)}</button>`;
+        }
+        return `<button class="hanzi-chip" data-action="speak" data-text="${esc(w)}" style="cursor:pointer;">${esc(w)}</button>`;
+      })
+      .join('');
+
+    const linesHTML = story.lines
+      .map((ln, idx) => `
+        <div class="story-line-card ${storyPlayState.lineIdx === idx ? 'speaking' : ''}" data-action="speak" data-text="${esc(ln.zh)}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            ${ln.speaker ? `<span class="story-speaker">${esc(ln.speaker)}</span>` : '<span></span>'}
+            <span style="font-size:13px;color:var(--ink-light);">🔊</span>
+          </div>
+          <div class="story-zh">${esc(ln.zh)}</div>
+          ${sess.showPinyin ? `<div class="story-py">${esc(ln.py)}</div>` : ''}
+          ${sess.showThai ? `<div class="story-th">${esc(ln.th)}</div>` : ''}
+        </div>
+      `)
+      .join('');
+
+    const quizHTML = (story.questions || [])
+      .map((q, qi) => {
+        const picked = sess.answers[qi];
+        const answered = typeof picked === 'number';
+        const opts = q.options
+          .map((opt, oi) => {
+            let cls = '';
+            if (answered) {
+              if (oi === q.answerIdx) cls = 'correct';
+              else if (oi === picked) cls = 'wrong';
+            }
+            return `
+              <button class="quiz-opt ${cls}" style="padding:10px 12px;align-items:flex-start;text-align:left;" data-action="story-answer" data-qi="${qi}" data-oi="${oi}" ${answered ? 'disabled' : ''}>
+                <span class="opt-th" style="font-size:14px;">${esc(opt)}</span>
+              </button>
+            `;
+          })
+          .join('');
+
+        return `
+          <div class="card" style="margin-top:12px;">
+            <strong style="font-size:14.5px;display:block;margin-bottom:10px;">คำถามที่ ${qi + 1}: ${esc(q.q)}</strong>
+            <div class="quiz-options single-col">${opts}</div>
+            ${
+              answered
+                ? `<div class="feedback-banner ${picked === q.answerIdx ? 'ok' : 'bad'}" style="margin-top:10px;"><span>${esc(q.explain)}</span></div>`
+                : ''
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    const allCorrect=story.questions.every((q,i)=>sess.answers[i]===q.answerIdx);
+    const allAnswered = (story.questions || []).every((_, i) => typeof sess.answers[i] === 'number');
+
+    mainEl.innerHTML = `
+      <div class="lesson-stage">
+        <div class="stage-header">
+          <button class="icon-btn-sm" aria-label="พักและกลับ" data-action="exit-session" title="กลับ">✕</button>
+          <strong style="flex:1;font-size:15px;">${esc(story.titleZh)} · ${esc(story.titleTh)}</strong>
+          <span class="stage-step-label">${esc(story.badge)}</span>
+        </div>
+
+        <div class="card" style="padding:14px;">
+          <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px;">
+            ${
+              storyPlayState.playing
+                ? `<button class="btn btn-primary btn-sm" data-action="story-stop-audio">⏹ หยุดอ่าน</button>`
+                : `<button class="btn btn-primary btn-sm" data-action="story-play-all">🔊 ฟังทั้งเรื่อง</button>`
+            }
+            <button class="btn btn-soft btn-sm" data-action="story-toggle-py">${sess.showPinyin ? 'ซ่อนพินอิน' : 'แสดงพินอิน'}</button>
+            <button class="btn btn-soft btn-sm" data-action="story-toggle-th">${sess.showThai ? 'ซ่อนคำแปล' : 'แสดงคำแปล'}</button>
+          </div>
+          <div style="font-size:12px;font-weight:700;color:var(--ink-muted);margin-bottom:6px;">คำศัพท์เด่นในเรื่อง (แตะเพื่อดูการ์ด):</div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px;">${vocabChips}</div>
+        </div>
+
+        <div>${linesHTML}</div>
+
+        <div>
+          <h3 style="margin:6px 0 0;font-size:16px;">🎯 ทดสอบความเข้าใจ</h3>
+          ${quizHTML}
+        </div>
+
+        ${
+          allAnswered && !allCorrect? '<button class="btn btn-soft" data-action="retry-story">อ่านเฉลยแล้วลองอีกครั้ง</button>':
+          allCorrect && !sess.completed
+            ? `<button class="btn btn-jade btn-block" data-action="story-complete">✓ บันทึกว่าอ่านจบเรื่องนี้ (+30 XP)</button>`
+            : sess.completed
+            ? `<div class="feedback-banner ok">🌟 คุณอ่านจบเรื่องนี้เรียบร้อยแล้ว!</div>`
+            : ''
+        }
+        <button class="btn btn-soft btn-block" data-action="exit-session">กลับหน้ารวมนิทาน</button>
+      </div>
+    `;
+  }
+
+  function playLater(text,delay=140){
+    const session=activeSession,card=session?.teachIdx,idx=session?.quizIdx,id=session?.queue?.[0];
+    const token=++playToken;
+    setTimeout(()=>{
+      if(token===playToken && activeSession===session && session?.teachIdx===card && session?.quizIdx===idx &&
+         session?.queue?.[0]===id && !session?.answered && !modalState) A.speak(text);
+    },delay);
+  }
+  let playToken=0;
+  function top(){window.scrollTo(0,0);}
+  function restoreQuestion(desc,lv){
+    if(desc.kind==='sentence')return Q.sentence(lv.scene);
+    if(desc.kind==='match')return Q.match(desc.ids.map(id=>C.getItem(id)));
+    if(desc.kind==='visual_match')return Q.visualMatch(desc.ids.map(id=>C.getItem(id)));
+    return Q.question(desc.kind,C.getItem(desc.ids[0]),lv.items);
+  }
+  function quizProgress(sess){
+    return {
+      index:sess.quizIdx+1,
+      list:sess.quizQuestions.map(q=>({kind:q.kind,ids:q.pairs?q.pairs.map(i=>i.id):q.item.id?[q.item.id]:[]})),
+      successes:sess.correctCount, missed:sess.missed.slice(), earned:sess.correctCount*3
+    };
+  }
+  function beginQuiz(questions,level=null){
+    if(!questions.length)return;
+    stopStoryPlayback();W.destroy();if(M)M.destroy();activeMouthCtrl=null;
+    const resume=S.getState().resume;
+    const idx=resume?.n===level?.num && level?resume.card:0;
+    const teach=level?.kind==='learn'&&idx<level.items.length;
+    activeSession={
+      mode:level?'lesson':'srs-quiz',level,phase:teach?'teach':'quiz',teachIdx:idx,teachCards:level?.kind==='learn'?[...level.blocks,...level.compounds]:[],
+      visualMode:'picto',opacity:S.getState().settings.overlayOpacity,showTrace:false,traceCharIdx:0,showMouth:false,mouthSylIdx:0,quizIdx:0,
+      quizQuestions:questions,answered:false,selectedOptId:null,isCorrect:false,correctCount:0,totalScored:questions.length,missed:[],xpStart:S.getState().xp
+    };
+    if(level){
+      S.setActiveTier(level.tierId);openChapters.add(level.chapterId);
+      if(resume?.n===level.num&&resume.progress){
+        const r=resume.progress;
+        questions=r.list.map(d=>restoreQuestion(d,level));
+        Object.assign(activeSession,{quizQuestions:questions,quizIdx:r.index,correctCount:r.successes,missed:r.missed.slice(),xpStart:S.getState().xp-r.earned});
+      }else S.bookmark(level.num,teach?idx:6);
+    }
+    render();top();
+    if(teach)playLater(activeSession.teachCards[idx].hanzi);
+    else if(questions[activeSession.quizIdx].kind==='listen')playLater(questions[activeSession.quizIdx].item.hanzi);
+  }
+  function startLevel(n) {
+    const level=C.getLevel(n);
+    if(!level||!S.isLevelUnlocked(n))return showToast('ผ่านเลเวลก่อนหน้า หรือเลือกจุดเริ่มจากเมนูวัดระดับ');
+    activeTab='learn';
+    beginQuiz(Q.build(level),level);
+  }
+  function finishHTML(sess){
+    const acc=pct(sess.correctCount,sess.totalScored),lv=sess.level,passed=acc>=80;
+    const next=passed&&C.getLevel(lv.num+1);
+    const missed=[...new Set(sess.missed)];
+    return `<div class="lesson-stage"><section class="card celebration-box">
+      <div class="seal-done">${icons(passed?'trophy':'review')}</div>
+      <h2>${passed?`ผ่านเลเวล ${lv.num} แล้ว!`:'อีกนิดเดียว ลองใหม่ได้เลย'}</h2>
+      <p>${kinds[lv.kind]} · ตอบถูก ${sess.correctCount} จาก ${sess.totalScored} ข้อ</p>
+      <div class="srs-summary-grid">
+        <div class="stat-mini"><div class="val">${acc}%</div><div class="lbl">ความแม่นยำ</div></div>
+        <div class="stat-mini"><div class="val">+${S.getState().xp-sess.xpStart}</div><div class="lbl">XP ที่ได้</div></div>
+        <div class="stat-mini"><div class="val">${S.getState().attempts[lv.num].best}%</div><div class="lbl">ดีที่สุด</div></div>
+      </div>
+      ${missed.length?`<div class="error-list">คำที่ควรฝึกอีกครั้ง · แตะเพื่อดูการ์ด<div>${missed.map(id=>`<button class="hanzi-chip" data-action="open-detail" data-id="${id}">${C.getItem(id).hanzi}</button>`).join('')}</div></div>`:''}
+      ${sess.sentenceMiss?`<div class="story-box">${esc(lv.scene.parts.join(''))}<br>${esc(lv.scene.tip)}</div>`:''}
+      <p>${passed?(missed.length?'บันทึกคำที่พลาดไว้ในหน้าทบทวนแล้ว':'ฝึกครบแล้ว พักที่นี่ได้เลย'):'ผ่านที่ 80% · กลับมาฝึกเมื่อพร้อมได้เสมอ'}</p>
+      <div class="stack">
+        ${missed.length?`<button class="btn btn-jade" data-action="missed-only">ฝึกซ้ำเฉพาะ ${missed.length} คำที่พลาด</button>`:''}
+        ${next?`<button class="btn btn-primary" data-action="start-level" data-level="${next.num}">เลเวล ${next.num} · ${kinds[next.kind]}</button>`:''}
+        <button class="btn ${passed?'btn-soft':'btn-primary'}" data-action="start-level" data-level="${lv.num}">ฝึกเลเวลนี้อีกครั้ง</button>
+        <button class="btn btn-soft" data-action="exit-session">พักก่อน กลับหน้าเรียน</button>
+      </div>
+    </section></div>`;
+  }
+  function grade(ok,id=null,coords=null){
+    const sess=activeSession;
+    if(!sess || sess.answered)return;
+    const q=sess.quizQuestions[sess.quizIdx];
+    const prevToday=S.today().total;
+    const goal=S.getState().settings.goal;
+    sess.answered=true;sess.isCorrect=ok;sess.selectedOptId=id;
+    if(ok)sess.correctCount++;
+    const results=(q.kind==='match'||q.kind==='visual_match')?q.pairs.map(it=>({id:it.id,ok:!q.missed.includes(it.id)})):[{id:q.item.id,ok}];
+    for(const r of results)if(!r.ok && r.id)sess.missed.push(r.id);
+    if(q.kind==='sentence'&&!ok)sess.sentenceMiss=true;
+    // Explore Vault visual play stays pressure-free: never auto-adds Explore words to SRS unless learner taps "+ เก็บเข้าคิวทบทวน"
+    if(!sess.isExplorePractice){
+      S.grade(q.kind,results,Boolean(q.showHint));
+    }else if(ok){
+      S.addXP(2);
+    }
+    if(sess.level){
+      if(sess.quizIdx+1===sess.totalScored)S.finish(sess.level.num,pct(sess.correctCount,sess.totalScored));
+      else S.bookmark(sess.level.num,6,quizProgress(sess));
+    }
+    A.playSfx(ok?'correct':'wrong');
+    if(ok && FX){
+      FX.sparkle(coords?.x, coords?.y);
+      if(!sess.isExplorePractice && prevToday<goal && S.today().total>=goal){
+        setTimeout(()=>{
+          FX.fireworks(5);
+          showToast('🎯 ครบเป้าหมายวันนี้แล้ว! ยอดเยี่ยมมากครับ 🎆');
+        }, 260);
+      }
+    }
+    if(q.item)A.speak(q.item.hanzi);
+    render();
+    mainEl.querySelector('[data-action="quiz-next"]')?.scrollIntoView({block:'nearest'});
+  }
+  function skipAudio(){
+    const sess=activeSession;if(!sess||sess.answered)return;
+    if(sess.mode==='srs-flash'&&sess.promptMode==='audio'){sess.promptMode='hanzi';render();return;}
+    const q=sess.quizQuestions?.[sess.quizIdx];
+    if(sess.phase==='quiz'&&q?.kind==='listen'){
+      sess.quizQuestions[sess.quizIdx]=Q.question('meaning',q.item,sess.level?.items||C.ITEMS);A.stop();render();
+    }
+  }
+  document.addEventListener('zile-audio-error',()=>{
+    if(storyPlayState.playing){stopStoryPlayback();render();}
+    skipAudio();showToast('เล่นเสียงไม่ได้ ลองเลือกเสียงจีนในหน้าสถิติ หรือฝึกแบบอ่าน');
+  });
+  function applicationHTML(q,sess){
+    const it=q.item,done=sess.answered;
+    const prompt=(label,question,stimulus)=>`<span class="quiz-prompt-badge">${label}</span>
+    <h3 class="quiz-question-title">${esc(question)}</h3><div class="quiz-stimulus">${stimulus}</div>`;
+    if(q.kind==='cloze'){
+      const sentence=esc(it.example.zh).replaceAll(it.hanzi,'<span class="gap-word">　　</span>');
+      return prompt('เติมคำในบริบท','เลือกคำที่เติมในช่องว่างแล้วตรงกับคำแปล',`<div class="cn-line" lang="zh-Hans">${sentence}</div>${esc(it.example.th)}`)+
+        `<div class="quiz-options">${q.options.map(x=>`<button class="quiz-opt ${done?(x.id===it.id?'correct':sess.selectedOptId===x.id?'wrong':''):''}" data-action="quiz-pick" data-id="${x.id}" ${done?'disabled':''}><span class="opt-zh">${x.hanzi}</span></button>`).join('')}</div>`;
+    }
+    if(q.kind==='recall'){
+      return prompt('ลองนึกโดยไม่ดูตัวเลือก','พิมพ์พินอินพร้อมวรรณยุกต์',`<div class="cn-line">${it.hanzi}</div>${esc(it.meaning)}`)+
+        `<p>พิมพ์ mā หรือ ma1 ก็ได้ ใส่เลขทุกพยางค์ · เสียงเบาใช้ 5 และ ü ใช้ v</p>
+        <form id="recall-form" class="stack"><input autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" aria-label="พินอินพร้อมวรรณยุกต์" id="recall-entry" class="search-input" value="${esc(q.text||'')}" ${done?'disabled':''}>
+        ${done?'':'<button class="btn btn-primary" type="submit">ตรวจคำตอบ</button><button type="button" class="btn btn-soft" data-action="forgot">ยังจำไม่ได้ ดูเฉลย</button>'}</form>`;
+    }
+    const tones=q.kind==='tones',answer=tones?it.tones:it.parts;
+    const choices=tones?[1,2,3,4,5]:q.pool;
+    const symbols=['','1 ˉ','2 ˊ','3 ˇ','4 ˋ','5 เบา'];
+    const slots=answer.map((p,i)=>`<button data-action="remove-token" data-idx="${i}" ${done||!q.slots[i]?'disabled':''}>${tones?`<small>${it.hanzi[i]}</small>`:''}${q.slots[i]||'…'}</button>`).join('');
+    const controls=choices.map((v,i)=>`<button data-action="push-token" data-idx="${i}" ${(done||q.slots.length===answer.length||(!tones&&q.slots.includes(v)))?'disabled':''}>${tones?symbols[v]:esc(v)}</button>`).join('');
+    return prompt(tones?'วรรณยุกต์':'เรียงประโยค',''+(tones?'เลือกเสียงตามพินอินของแต่ละพยางค์':'เรียงกลุ่มคำให้ตรงกับประโยคไทย'),
+      `${tones?`<div class="cn-line">${it.hanzi}</div>`:''}${esc(it.meaning)}<div class="tokens slots">${slots}</div>`)+
+      `<div class="tokens ${tones?'tone-choices':''}">${controls}</div>
+      ${done?'':`<small>แตะคำตอบด้านบนเพื่อนำออก${tones?' · 5 คือเสียงเบา':''}</small>
+        ${tones?'':`<details class="hint"><summary>ดูคำใบ้ไวยากรณ์</summary>${esc(q.scene.tip)}</details>`}
+        <button class="btn btn-primary btn-block" data-action="token-check" ${q.slots.length!==answer.length?'disabled':''}>ตรวจคำตอบ</button>`}`;
+  }
+  function explanation(q,correct){
+    if(q.kind==='match'||q.kind==='visual_match')return q.mistakes?`<p>${q.missed.map(id=>{const i=C.getItem(id);return esc(i.hanzi+' · '+i.pinyin+' · '+i.meaning);}).join('<br>')}</p>`:'';
+    const it=q.item,ex=it.example;
+    const line=q.kind==='sentence'?q.scene.tip:q.kind==='tones'||q.kind==='recall'?`${it.pinyin} · ${Q.numbered(it)} · เสียง ${it.tones.join('–')}`:
+      q.kind==='assembly'||q.kind==='visual_fusion'?`${(it.parts||[]).join(' + ')} = ${it.hanzi} · ${it.note||''}`:
+      q.kind==='cloze'?`${ex.zh} · ${ex.pinyin}`:!correct?it.note:'';
+    return line?`<div class="explain">${esc(line)}</div>`:'';
+  }
+
+  function renderLessonSession() {
+    const sess = activeSession;
+    if (sess.phase === 'teach') {
+      const item = sess.teachCards[sess.teachIdx];
+      const totalTeach = sess.teachCards.length;
+      const pct = Math.round(((sess.teachIdx + 1) / (totalTeach + sess.quizQuestions.length)) * 100);
+      const isCompoundStart = item.type !== 'block' && sess.level.blocks.length > 0 && sess.teachIdx === sess.level.blocks.length;
+
+      mainEl.innerHTML = `
+        <div class="lesson-stage">
+          <div class="stage-header">
+            <button class="icon-btn-sm" aria-label="พักและกลับ" data-action="exit-session" title="ออก">✕</button>
+            <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+            <span class="stage-step-label">เลเวล ${sess.level.num} · ${sess.teachIdx + 1}/${totalTeach}</span>
+          </div>
+          ${isCompoundStart ? `<div class="feedback-banner ok" style="margin-top:0;">🎉 มาประกอบเป็นคำประสมใหม่กันเลย!</div>` : ''}
+          ${renderStudyCardHTML(item, {
+            opacity: sess.opacity,
+            visualMode: sess.visualMode,
+            showTrace: sess.showTrace,
+            traceCharIdx: sess.traceCharIdx,
+            showMouth: sess.showMouth
+          })}
+          <div style="display:flex;gap:10px;">
+            ${sess.teachIdx > 0 ? `<button class="btn btn-soft" style="flex:1;" data-action="teach-prev">ก่อนหน้า</button>` : ''}
+            <button class="btn btn-primary" style="flex:2;" data-action="teach-next">
+              ${sess.teachIdx < totalTeach - 1 ? 'คำถัดไป' : 'ลองฝึก 6 ข้อ'}
+            </button>
+          </div>
+        </div>
+      `;
+      if (sess.showMouth) mountActiveMouthAnimator(item, sess.mouthSylIdx);
+      if (sess.showTrace) mountActiveStrokeWriter(item, sess.traceCharIdx);
+      return;
+    }
+
+    if (sess.phase === 'quiz') {
+      renderQuizStage();
+      return;
+    }
+    mainEl.innerHTML=finishHTML(sess);
+  }
+  function renderQuizStage() {
+    const sess = activeSession;
+    const q = sess.quizQuestions[sess.quizIdx];
+    const st = S.getState();
+    const total = sess.quizQuestions.length;
+    const offset = sess.mode === 'lesson' ? sess.teachCards.length : 0;
+    const pct = Math.round(((offset + sess.quizIdx + 1) / (offset + total)) * 100);
+
+    let bodyHTML = '';
+    if (['cloze','tones','recall','sentence'].includes(q.kind)) bodyHTML=applicationHTML(q,sess);
+    else if (q.kind === 'visual_pick') {
+      const optsHTML = q.options.map((opt) => {
+        let cls = '';
+        if (sess.answered) {
+          if (opt.id === q.item.id) cls = 'correct';
+          else if (opt.id === sess.selectedOptId) cls = 'wrong';
+        }
+        return `
+          <button class="quiz-opt visual-opt ${cls}" data-action="quiz-pick" data-id="${esc(opt.id)}" ${sess.answered ? 'disabled' : ''}>
+            ${VIS.renderPurePicture(opt, { size: 108 })}
+            ${sess.answered ? `<span class="vp-caption">${esc(opt.hanzi)} · ${esc(opt.meaning.split('/')[0].trim())}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      bodyHTML = `
+        <span class="quiz-prompt-badge">🖼️ เลือกภาพช่วยจำ (Chineasy Mode)</span>
+        <h3 class="quiz-question-title">ภาพไหนตรงกับคำนี้?</h3>
+        <div class="quiz-stimulus">
+          <div class="quiz-big-char" style="font-size:${q.item.hanzi.length >= 4 ? 42 : 56}px;">${C.colorizeHanziHTML(q.item.hanzi, q.item.tones, st.settings.showToneColors)}</div>
+          <div style="font-weight:800;font-size:17px;margin:4px 0 8px;">${C.colorizePinyinHTML(q.item.pinyin, q.item.tones, st.settings.showToneColors)}</div>
+          <button class="btn btn-soft btn-sm" data-action="speak" data-text="${esc(q.item.hanzi)}">🔊 ฟังเสียง</button>
+        </div>
+        <div class="visual-grid">${optsHTML}</div>
+      `;
+    } else if (q.kind === 'picto_to_hanzi') {
+      const optsHTML = q.options.map((opt) => {
+        let cls = '';
+        if (sess.answered) {
+          if (opt.id === q.item.id) cls = 'correct';
+          else if (opt.id === sess.selectedOptId) cls = 'wrong';
+        }
+        return `
+          <button class="quiz-opt ${cls}" data-action="quiz-pick" data-id="${esc(opt.id)}" ${sess.answered ? 'disabled' : ''}>
+            <span class="opt-zh" style="font-size:${opt.hanzi.length > 2 ? 22 : 32}px;">${esc(opt.hanzi)}</span>
+            ${sess.answered ? `<span class="opt-py">${esc(opt.pinyin)} · ${esc(opt.meaning.split('/')[0].trim())}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      bodyHTML = `
+        <span class="quiz-prompt-badge">🎨 ดูภาพทายอักษรจีน</span>
+        <h3 class="quiz-question-title">ภาพช่วยจำนี้คืออักษรจีนคำไหน?</h3>
+        <div class="quiz-stimulus">
+          <div class="vp-hero-box">${VIS.renderPurePicture(q.item, { size: 176 })}</div>
+          <div style="font-size:13.5px;color:var(--ink-muted);font-weight:700;">สังเกตรูปร่างและเรื่องราวของภาพ แล้วเลือกอักษรจีนด้านล่าง</div>
+        </div>
+        <div class="quiz-options">${optsHTML}</div>
+      `;
+    } else if (q.kind === 'visual_fusion') {
+      const optsHTML = q.options.map((opt) => {
+        let cls = '';
+        if (sess.answered) {
+          if (opt.id === q.item.id) cls = 'correct';
+          else if (opt.id === sess.selectedOptId) cls = 'wrong';
+        }
+        return `
+          <button class="quiz-opt ${cls}" data-action="quiz-pick" data-id="${esc(opt.id)}" ${sess.answered ? 'disabled' : ''}>
+            <span class="opt-zh" style="font-size:${opt.hanzi.length > 2 ? 22 : 30}px;">${esc(opt.hanzi)}</span>
+            <span class="opt-th" style="font-size:13px;">${esc(opt.meaning.split('/')[0].trim())}</span>
+          </button>
+        `;
+      }).join('');
+
+      bodyHTML = `
+        <span class="quiz-prompt-badge">🧩 ผสมภาพตัวต่อเป็นคำใหม่</span>
+        <h3 class="quiz-question-title">เมื่อนำภาพตัวต่อเหล่านี้มารวมกัน จะได้คำจีนว่าอะไร?</h3>
+        <div class="quiz-stimulus">
+          <div class="vf-equation">${VIS.renderFusionEquation(q.item, { size: 80, showLabels: true })}</div>
+        </div>
+        <div class="quiz-options">${optsHTML}</div>
+      `;
+    } else if (q.kind === 'visual_match') {
+      const leftHTML = q.left.map((t) => {
+        const matched = q.matchedIds.includes(t.id);
+        const selected = q.selectedLeft === t.id;
+        const shake = q.wrongPair && q.wrongPair.left === t.id;
+        return `<button class="match-tile vm-tile ${matched ? 'matched' : ''} ${selected ? 'selected' : ''} ${shake ? 'shake' : ''}" data-action="match-left" data-id="${esc(t.id)}" ${matched ? 'disabled' : ''}>${VIS.renderPurePicture(t.item, { size: 68 })}</button>`;
+      }).join('');
+      const rightHTML = q.right.map((t) => {
+        const matched = q.matchedIds.includes(t.id);
+        const shake = q.wrongPair && q.wrongPair.right === t.id;
+        return `<button class="match-tile zh-tile ${matched ? 'matched' : ''} ${shake ? 'shake' : ''}" style="font-size:${t.label.length > 2 ? 20 : 28}px;" data-action="match-right" data-id="${esc(t.id)}" ${matched ? 'disabled' : ''}>${esc(t.label)}</button>`;
+      }).join('');
+
+      bodyHTML = `
+        <span class="quiz-prompt-badge">🃏 จับคู่ภาพช่วยจำ ↔ อักษรจีน</span>
+        <h3 class="quiz-question-title">แตะภาพช่วยจำฝั่งซ้าย แล้วจับคู่กับอักษรจีนฝั่งขวา</h3>
+        <div class="match-grid"><div class="match-col">${leftHTML}</div><div class="match-col">${rightHTML}</div></div>
+      `;
+    } else if (q.kind === 'listen') {
+      const optsHTML = q.options.map((opt) => {
+        let cls = '';
+        if (sess.answered) {
+          if (opt.id === q.item.id) cls = 'correct';
+          else if (opt.id === sess.selectedOptId) cls = 'wrong';
+        }
+        return `
+          <button class="quiz-opt ${cls}" data-action="quiz-pick" data-id="${esc(opt.id)}" ${sess.answered ? 'disabled' : ''}>
+            <span class="opt-zh" style="font-size:${opt.hanzi.length > 2 ? 22 : 30}px;">${esc(opt.hanzi)}</span>
+            <span class="opt-th" style="font-size:13px;">${esc(opt.meaning.split('/')[0].trim())}</span>
+          </button>
+        `;
+      }).join('');
+
+      bodyHTML = `
+        <span class="quiz-prompt-badge">🎧 แบบทดสอบการฟัง</span>
+        <h3 class="quiz-question-title">ฟังเสียงภาษาจีนแล้วเลือกคำที่ถูกต้อง</h3>
+        <div class="quiz-stimulus">
+          <div style="display:flex;gap:10px;">
+            <button class="btn btn-primary" data-action="speak" data-text="${esc(q.item.hanzi)}">🔊 ฟังเสียงอีกครั้ง</button>
+            <button class="btn btn-soft" data-action="speak-slow" data-text="${esc(q.item.hanzi)}">🐢 ช้าๆ</button>
+          </div>
+          ${sess.answered ? `<div style="margin-top:10px;font-weight:800;font-size:18px;">${C.colorizePinyinHTML(q.item.pinyin, q.item.tones, st.settings.showToneColors)}</div>` : ''}
+        </div>
+        <div class="quiz-options">${optsHTML}</div>
+        ${!sess.answered?'<button class="btn btn-soft btn-sm" data-action="skip-audio">ฟังไม่สะดวก เปลี่ยนเป็นข้ออ่าน</button>':''}
+      `;
+    } else if (q.kind === 'meaning') {
+      const optsHTML = q.options.map((opt) => {
+        let cls = '';
+        if (sess.answered) {
+          if (opt.id === q.item.id) cls = 'correct';
+          else if (opt.id === sess.selectedOptId) cls = 'wrong';
+        }
+        return `<button class="quiz-opt ${cls}" data-action="quiz-pick" data-id="${esc(opt.id)}" ${sess.answered ? 'disabled' : ''}><span class="opt-th">${esc(opt.meaning)}</span></button>`;
+      }).join('');
+
+      const stimVisual = q.showHint && P.has(q.item.hanzi)
+        ? P.renderSVG(q.item.hanzi, { opacity: 0.9, size: 150 })
+        : `<div class="quiz-big-char" style="font-size:${q.item.hanzi.length >= 4 ? 44 : 58}px;">${C.colorizeHanziHTML(q.item.hanzi, q.item.tones, st.settings.showToneColors)}</div>`;
+
+      bodyHTML = `
+        <span class="quiz-prompt-badge">👁️ อ่านอักษรจีน</span>
+        <h3 class="quiz-question-title">คำนี้มีความหมายว่าอะไร?</h3>
+        <div class="quiz-stimulus">
+          ${stimVisual}
+          <div style="display:flex;gap:8px;margin-top:8px;">
+            <button class="btn btn-soft btn-sm" data-action="speak" data-text="${esc(q.item.hanzi)}">🔊 ฟังเสียง</button>
+            ${P.has(q.item.hanzi) && !q.showHint && !sess.answered ? `<button class="btn btn-soft btn-sm" data-action="quiz-hint">💡 ดูภาพช่วยจำ</button>` : ''}
+          </div>
+        </div>
+        <div class="quiz-options single-col">${optsHTML}</div>
+      `;
+    } else if (q.kind === 'pinyin') {
+      const optsHTML = q.options.map((opt) => {
+        let cls = '';
+        if (sess.answered) {
+          if (opt.id === q.item.id) cls = 'correct';
+          else if (opt.id === sess.selectedOptId) cls = 'wrong';
+        }
+        return `
+          <button class="quiz-opt ${cls}" data-action="quiz-pick" data-id="${esc(opt.id)}" ${sess.answered ? 'disabled' : ''}>
+            <span class="opt-py" style="font-size:17px;">${C.colorizePinyinHTML(opt.pinyin, opt.tones, st.settings.showToneColors)}</span>
+            ${st.settings.showThaiPhonetic && opt.thaiRead ? `<span style="font-size:11.5px;color:var(--ink-light);">${esc(opt.thaiRead)}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      bodyHTML = `
+        <span class="quiz-prompt-badge">🔤 พินอิน &amp; วรรณยุกต์</span>
+        <h3 class="quiz-question-title">คำนี้ออกเสียงพินอินว่าอย่างไร?</h3>
+        <div class="quiz-stimulus">
+          <div class="quiz-big-char" style="font-size:${q.item.hanzi.length >= 4 ? 44 : 58}px;">${esc(q.item.hanzi)}</div>
+          <div style="color:var(--ink-muted);font-weight:700;margin-top:4px;">${esc(q.item.meaning)}</div>
+        </div>
+        <div class="quiz-options">${optsHTML}</div>
+      `;
+    } else if (q.kind === 'thai_to_hanzi') {
+      const optsHTML = q.options.map((opt) => {
+        let cls = '';
+        if (sess.answered) {
+          if (opt.id === q.item.id) cls = 'correct';
+          else if (opt.id === sess.selectedOptId) cls = 'wrong';
+        }
+        return `
+          <button class="quiz-opt ${cls}" data-action="quiz-pick" data-id="${esc(opt.id)}" ${sess.answered ? 'disabled' : ''}>
+            <span class="opt-zh" style="font-size:${opt.hanzi.length > 2 ? 22 : 30}px;">${esc(opt.hanzi)}</span>
+            ${sess.answered ? `<span class="opt-py">${esc(opt.pinyin)}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      bodyHTML = `
+        <span class="quiz-prompt-badge">🇹🇭 แปลไทยเป็นจีน</span>
+        <h3 class="quiz-question-title">เลือกอักษรจีนที่ตรงกับความหมายนี้</h3>
+        <div class="quiz-stimulus"><div style="font-size:21px;font-weight:800;color:var(--ink);text-align:center;">${esc(q.item.meaning)}</div></div>
+        <div class="quiz-options">${optsHTML}</div>
+      `;
+    } else if (q.kind === 'assembly') {
+      const needed = q.item.parts.length;
+      const slotsHTML = Array.from({ length: needed }).map((_, idx) => {
+        const val = q.slots[idx] || '';
+        const plus = idx < needed - 1 ? '<span class="eq-plus">+</span>' : '';
+        return `<button class="slot-box ${val ? 'filled' : ''}" style="width:${needed >= 4 ? 54 : 66}px;height:${needed >= 4 ? 54 : 66}px;font-size:${needed >= 4 ? 26 : 32}px;" data-action="asm-remove" data-idx="${idx}" ${sess.answered ? 'disabled' : ''}>${val ? esc(val) : '?'}</button>${plus}`;
+      }).join('');
+
+      const poolHTML = q.pool.map((ch, i) => {
+        const it = C.getByHanzi(ch);
+        return `<button class="pool-tile" data-action="asm-add" data-char="${esc(ch)}" data-pool-idx="${i}" ${sess.answered || q.slots.filter(v=>v===ch).length>q.pool.slice(0,i).filter(v=>v===ch).length ? 'disabled' : ''}><span class="pt-zh">${esc(ch)}</span><span class="pt-th">${esc(it ? it.meaning.split('/')[0].trim() : '')}</span></button>`;
+      }).join('');
+
+      bodyHTML = `
+        <span class="quiz-prompt-badge">🧩 ประกอบร่างอักษร</span>
+        <h3 class="quiz-question-title">เรียงตัวต่อให้ได้คำว่า "${esc(q.item.meaning)}"</h3>
+        <div class="quiz-stimulus">
+          <div style="font-size:14.5px;font-weight:700;color:var(--ink-muted);margin-bottom:10px;">แตะตัวต่อเรียงลำดับ ${needed} ชิ้น (${esc(q.item.pinyin)})</div>
+          <div class="assembly-slots">${slotsHTML}</div>
+          ${!sess.answered ? `<button class="btn btn-primary btn-sm" data-action="asm-check" ${q.slots.length < needed ? 'disabled style="opacity:0.5;"' : ''}>ตรวจคำตอบ</button>` : ''}
+        </div>
+        <div class="tile-pool">${poolHTML}</div>
+      `;
+    } else if (q.kind === 'match') {
+      const leftHTML = q.left.map((t) => {
+        const matched = q.matchedIds.includes(t.id);
+        const selected = q.selectedLeft === t.id;
+        const shake = q.wrongPair && q.wrongPair.left === t.id;
+        return `<button class="match-tile zh-tile ${matched ? 'matched' : ''} ${selected ? 'selected' : ''} ${shake ? 'shake' : ''}" style="font-size:${t.label.length > 2 ? 19 : 24}px;" data-action="match-left" data-id="${esc(t.id)}" ${matched ? 'disabled' : ''}>${esc(t.label)}</button>`;
+      }).join('');
+      const rightHTML = q.right.map((t) => {
+        const matched = q.matchedIds.includes(t.id);
+        const shake = q.wrongPair && q.wrongPair.right === t.id;
+        return `<button class="match-tile ${matched ? 'matched' : ''} ${shake ? 'shake' : ''}" style="font-size:13.5px;" data-action="match-right" data-id="${esc(t.id)}" ${matched ? 'disabled' : ''}>${esc(t.label)}</button>`;
+      }).join('');
+
+      bodyHTML = `
+        <span class="quiz-prompt-badge">🔗 จับคู่ความหมาย</span>
+        <h3 class="quiz-question-title">แตะอักษรจีนฝั่งซ้าย แล้วแตะความหมายไทยฝั่งขวา</h3>
+        <div class="match-grid"><div class="match-col">${leftHTML}</div><div class="match-col">${rightHTML}</div></div>
+      `;
+    }
+
+    let feedbackHTML = '';
+    if (sess.answered) {
+      const infoItem = q.item;
+      const msg = (q.kind === 'match' || q.kind === 'visual_match')
+        ? (sess.isCorrect?'จับคู่ถูกครบทุกคำ':'ครบทุกคู่แล้ว ลองจำคำเหล่านี้อีกครั้ง')
+        : sess.isCorrect
+        ? `✅ ถูกต้อง! ${infoItem.hanzi} (${infoItem.pinyin}) = ${infoItem.meaning}`
+        : `คำตอบคือ ${infoItem.hanzi} (${infoItem.pinyin}) = ${infoItem.meaning}`;
+
+      feedbackHTML = `
+        <div class="feedback-banner ${sess.isCorrect ? 'ok' : 'bad'}">
+          <span>${esc(msg)}</span>
+          ${infoItem ? `<button class="icon-btn-sm" data-action="speak" data-text="${esc(infoItem.hanzi)}">🔊</button>` : ''}
+        </div>
+        ${explanation(q,sess.isCorrect)}
+        <button class="btn btn-primary btn-block" style="margin-top:12px;" data-action="quiz-next">
+          ${sess.quizIdx < total - 1 ? 'ข้อถัดไป' : 'ดูผลการฝึก'}
+        </button>
+      `;
+    }
+
+    mainEl.innerHTML = `
+      <div class="lesson-stage">
+        <div class="stage-header">
+          <button class="icon-btn-sm" aria-label="พักและกลับ" data-action="exit-session" title="ออก">✕</button>
+          <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+          <span class="stage-step-label">${sess.level?`เลเวล ${sess.level.num} · `:''}ข้อ ${sess.quizIdx + 1}/${total}</span>
+        </div>
+        <div class="quiz-card">${bodyHTML}${feedbackHTML}</div>
+      </div>
+    `;
+  }
+
+  function renderReviewTab(){
+    const due=S.getDueItems(keys),learned=S.getLearnedItems(keys),st=S.getState();
+    const next=learned.map(k=>st.srs[k].dueAt).filter(t=>t>Date.now()).sort((a,b)=>a-b)[0];
+    const date=next?new Date(next).toLocaleString('th-TH',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+    mainEl.innerHTML=`<div class="section-header"><h2>ทบทวน</h2><button class="btn btn-soft btn-sm" data-action="open-tone-guide">${icons('tone')} วรรณยุกต์</button></div>
+    <section class="card review-main">
+      <h3>${due.length?'ทบทวนทีละนิด':learned.length?'ตอนนี้พักได้เลย':'ลองทบทวนคำแรก'}</h3>
+      <p>${due.length?`ถึงเวลาแล้ว ${due.length} คำ · เริ่มแค่ ${Math.min(due.length,3)} คำก็พอ`:next?`รอบถัดไป ${date} น. ถ้าอยากฝึกเพิ่ม เลือกชุดสั้นได้เลย`:'เริ่มจากบัตรคำง่าย ๆ แล้วนึกคำตอบก่อนเปิดดูเฉลย'}</p>
+      <button class="btn btn-primary" data-action="quick">${icons('play')} ${learned.length?'ฝึกชุดสั้น':'ลองบัตรคำ 3 ใบ'}</button>
+    </section>
+    ${reviewExtras()}
+    ${learned.length?`<section class="card"><h3>เลือกวิธีฝึกเอง</h3><div class="stack">
+      <button class="btn btn-primary" data-action="start-visual-mode">🎨 แบบฝึกเลือกภาพ Chineasy (6 ข้อ)</button>
+      <button class="btn btn-soft" data-action="start-srs-flash" data-mode="hanzi">บัตรคำจากอักษร</button>
+      <button class="btn btn-soft" data-action="start-srs-flash" data-mode="audio">${icons('sound')} บัตรคำจากเสียง</button>
+      <button class="btn btn-jade" data-action="start-srs-quiz">แบบฝึกผสม · ${Math.min(learned.length,6)} ข้อ</button>
+      </div></section>`:`<section class="card"><h3>ลองโหมดฝึกด้วยภาพทันที</h3><div class="stack"><button class="btn btn-primary" data-action="start-visual-mode">🎨 แบบฝึกเลือกภาพ Chineasy (6 ข้อ)</button></div></section>`}
+      <details class="card info"><summary>แอปนัดทบทวนอย่างไร</summary><p>เมื่อจำไม่ได้ แอปจะนัดใหม่ใน 10 นาที เมื่อจำได้ จะปรับระยะตามความยาก ประวัติ และเวลาที่ผ่านไปของคำนั้น ฝึกก่อนกำหนดได้โดยไม่เลื่อนนัดเมื่อทำถูก</p>
+      <p>คิวนี้ใช้แบบจำลอง FSRS-4.5 และตั้งเป้าให้จำได้ 90% ตามการประมาณของแบบจำลอง คุณพักได้ตามสะดวกหากพลาดวันนัด</p></details>`;
+  }
+  function quick(){
+    const due=S.getDueItems(keys),learned=S.getLearnedItems(keys);
+    if(!learned.length)return startSrsFlash('hanzi',C.getLevel(1).items.slice(0,3).map(i=>i.id));
+    drill((due.length?due:[...new Set([...getWeak(),...shuffle(learned)])]).slice(0,3));
+  }
+  function startSrsQuiz(){
+    const due=S.getDueItems(keys),learned=S.getLearnedItems(keys);
+    drill([...new Set([...due,...shuffle(learned)])].slice(0,6));
+  }
+
+  function startSrsFlash(promptMode = 'hanzi', customIds = null) {
+    const allIds = C.ITEMS.map((i) => i.id);
+    let queueIds = customIds;
+    if (!queueIds) {
+      const due = S.getDueItems(allIds);
+      const learned = S.getLearnedItems(allIds);
+      queueIds = due.length > 0 ? due.slice(0, 20) : shuffle(learned).slice(0, 15);
+    }
+    if (!queueIds.length) return;
+    if(S.getState().settings.quiet)promptMode='hanzi';
+    A.stop();
+
+    activeSession = {
+      mode: 'srs-flash',
+      promptMode,
+      queue: [...queueIds],
+      doneCount: 0,
+      totalInitial: queueIds.length,
+      revealed: false,
+      visualMode: 'picto',
+      opacity: S.getState().settings.overlayOpacity,
+      showTrace: false,
+      traceCharIdx: 0,
+      showMouth: false,
+      mouthSylIdx: 0
+    };
+    render();top();
+    if (promptMode === 'audio') {
+      const first = C.getItem(activeSession.queue[0]);
+      if (first) playLater(first.hanzi);
+    }
+  }
+
+  function renderSrsFlashSession() {
+    const sess = activeSession;
+    if (!sess.queue.length) {
+      mainEl.innerHTML = `
+        <div class="lesson-stage">
+          <div class="card celebration-box">
+            <div class="celebration-emoji">🌟</div>
+            <h2 style="margin:0 0 6px;">ทบทวนครบทุกใบแล้ว!</h2>
+            <p style="margin:0 0 18px;color:var(--ink-muted);">ฝึกไป ${sess.doneCount} คำ พักได้เลย แล้วค่อยกลับมาเมื่อพร้อม</p>
+            <button class="btn btn-primary btn-block" data-action="exit-session">พักก่อน</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const item = C.getItem(sess.queue[0]);
+    const pct = Math.min(100, Math.round((sess.doneCount / Math.max(1, sess.totalInitial)) * 100));
+
+    if (!sess.revealed) {
+      const frontVisual = sess.promptMode === 'audio'
+        ? `
+          <div style="font-size:56px;margin:12px 0;">🎧</div>
+          <p style="color:var(--ink-muted);margin:0 0 14px;font-weight:700;">ฟังเสียงแล้วนึกภาพอักษรและความหมายในใจ</p>
+          <div class="audio-row">
+            <button class="btn btn-primary" data-action="speak" data-text="${esc(item.hanzi)}">🔊 ฟังเสียง</button>
+            <button class="btn btn-soft" data-action="speak-slow" data-text="${esc(item.hanzi)}">🐢 ช้าๆ</button>
+          </div>
+        `
+        : `
+          <div style="font-family:var(--font-zh);font-size:${item.hanzi.length >= 4 ? 54 : 78}px;font-weight:800;line-height:1.15;margin:20px 0 10px;">
+            ${esc(item.hanzi)}
+          </div>
+          <button class="btn btn-soft btn-sm" data-action="speak" data-text="${esc(item.hanzi)}">🔊 ฟังเสียงช่วยจำ</button>
+          <p style="color:var(--ink-light);font-size:13.5px;margin:16px 0 0;">นึกพินอินและความหมายในใจ แล้วเปิดดูเฉลย</p>
+        `;
+
+      mainEl.innerHTML = `
+        <div class="lesson-stage">
+          <div class="stage-header">
+            <button class="icon-btn-sm" aria-label="พักและกลับ" data-action="exit-session">✕</button>
+            <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+            <span class="stage-step-label">เหลือ ${sess.queue.length} คำ</span>
+          </div>
+          <div class="study-card" style="min-height:330px;justify-content:center;">
+            <span class="card-type-pill ${item.type}">${esc(item.tierBadge)}</span>
+            ${frontVisual}
+          </div>
+          <button class="btn btn-primary btn-block" data-action="srs-reveal">เปิดดูเฉลย 👀</button>
+        </div>
+      `;
+      return;
+    }
+
+    mainEl.innerHTML = `
+      <div class="lesson-stage">
+        <div class="stage-header">
+          <button class="icon-btn-sm" aria-label="พักและกลับ" data-action="exit-session">✕</button>
+          <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+          <span class="stage-step-label">เหลือ ${sess.queue.length} คำ</span>
+        </div>
+
+        ${renderStudyCardHTML(item, {
+          opacity: sess.opacity,
+          visualMode: sess.visualMode,
+          showTrace: sess.showTrace,
+          traceCharIdx: sess.traceCharIdx,
+          showMouth: sess.showMouth
+        })}
+
+        <div class="card" style="padding:14px;">
+          <div style="text-align:center;font-size:13px;font-weight:700;color:var(--ink-muted);">คุณจำคำนี้ได้ดีแค่ไหน?</div>
+          <div class="srs-rating-grid">
+            <button class="rate-btn r1" data-action="srs-rate" data-q="1"><span class="r-lbl">😵 ลืม</span><span class="r-iv">${S.previewNextInterval(item.id, 1)}</span></button>
+            <button class="rate-btn r2" data-action="srs-rate" data-q="2"><span class="r-lbl">🤔 ยาก</span><span class="r-iv">${S.previewNextInterval(item.id, 2)}</span></button>
+            <button class="rate-btn r3" data-action="srs-rate" data-q="3"><span class="r-lbl">🙂 จำได้</span><span class="r-iv">${S.previewNextInterval(item.id, 3)}</span></button>
+            <button class="rate-btn r4" data-action="srs-rate" data-q="4"><span class="r-lbl">🤩 ง่ายมาก</span><span class="r-iv">${S.previewNextInterval(item.id, 4)}</span></button>
+          </div>
+        </div>
+      </div>
+    `;
+    if (sess.showMouth) mountActiveMouthAnimator(item, sess.mouthSylIdx);
+    if (sess.showTrace) mountActiveStrokeWriter(item, sess.traceCharIdx);
+  }
+
+  function renderSrsQuizDone() {
+    const sess = activeSession;
+    const acc = Math.round((sess.correctCount / Math.max(1, sess.totalScored)) * 100);
+    mainEl.innerHTML = `
+      <div class="lesson-stage">
+        <div class="card celebration-box">
+          <div class="celebration-emoji">🎯</div>
+          <h2 style="margin:0 0 6px;">จบชุดฝึกแล้ว</h2>
+          <p style="margin:0 0 18px;color:var(--ink-muted);">ตอบถูก ${sess.correctCount}/${sess.totalScored} ข้อ (${acc}%) · ${sess.isExplorePractice ? 'โหมดสำรวจอิสระ (ไม่ได้เพิ่มการบ้านเข้าคิว SRS อัตโนมัติ)' : 'นัดทบทวนครั้งถัดไปให้แล้ว'}</p>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <button class="btn btn-jade btn-block" data-action="quick">ฝึกสั้น ๆ อีกชุด</button>
+            <button class="btn btn-soft btn-block" data-action="exit-session">พักก่อน</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ==================== TAB 3: BUILDING BLOCK LAB ====================
+  function renderLabTab() {
+    const st = S.getState();
+    const learnedIds = S.getLearnedItems(C.ITEMS.map((i) => i.id));
+    const unlockedTiles = C.LAB_TILES.filter(
+      (t) => labShowAllTiles || st.settings.unlockAll || learnedIds.includes(t.id) || t.levelNum <= C.firstStep[4]
+    );
+
+    const slotsHTML = [0, 1, 2].map((idx) => {
+      const ch = labSlots[idx] || '';
+      const plus = idx < 2 ? '<span class="eq-plus">+</span>' : '';
+      return `<button class="slot-box ${ch ? 'filled' : ''}" data-action="lab-remove-slot" data-idx="${idx}">${ch ? esc(ch) : idx === 2 ? '·' : '?'}</button>${plus}`;
+    }).join('');
+
+    let resultHTML = '';
+    if (labResult) {
+      if (labResult.found) {
+        const item = labResult.item;
+        resultHTML = `
+          <div class="feedback-banner ok" style="margin-bottom:12px;">
+            <span>✨ ${labResult.isNew ? 'ค้นพบคำใหม่ (+15 XP)!' : 'ประกอบร่างสำเร็จ!'} ${esc(item.hanzi)} (${esc(item.pinyin)}) = ${esc(item.meaning)}</span>
+            <button class="btn btn-soft btn-sm" data-action="open-detail" data-id="${esc(item.id)}">ดูการ์ดเต็ม</button>
+          </div>
+        `;
+      } else {
+        resultHTML = `<div class="feedback-banner bad" style="margin-bottom:12px;"><span>ยังไม่มีสูตรนี้ในคลัง ลองสลับตัวต่อ หรือกด "💡 ขอคำใบ้สูตร" ดูสิ!</span></div>`;
+      }
+    }
+
+    const paletteHTML = unlockedTiles.map((t) => `
+      <button class="lab-tile" data-action="lab-add-slot" data-hanzi="${esc(t.hanzi)}">
+        <span class="lt-zh">${esc(t.hanzi)}</span>
+        <span class="lt-th">${esc(t.meaning.split('/')[0].trim())}</span>
+      </button>
+    `).join('');
+
+    const discoveredChips = st.discoveredLab
+      .map((id) => C.getItem(id))
+      .filter(Boolean)
+      .map((it) => `<button class="hanzi-chip" data-action="open-detail" data-id="${esc(it.id)}" style="cursor:pointer;">${esc(it.hanzi)} <span style="font-family:var(--font-th);font-size:11.5px;color:var(--ink-muted);">${esc(it.meaning.split('/')[0].trim())}</span></button>`)
+      .join('');
+
+    mainEl.innerHTML = `
+      <div class="section-header">
+        <h2>🧩 ห้องทดลองประกอบคำ</h2>
+        <span class="compound-count-chip">ค้นพบ ${st.discoveredLab.length}/${C.LAB_RECIPES.length}</span>
+      </div>
+
+      <div class="lab-workbench">
+        <div style="font-size:13.5px;color:var(--ink-muted);font-weight:700;margin-bottom:10px;">เลือกตัวต่ออักษร 2–3 ชิ้นเพื่อผสมเป็นคำจีนใหม่ (เช่น 火 + 山 หรือ 日 + 月)</div>
+        <div class="assembly-slots">${slotsHTML}</div>
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+          <button class="btn btn-primary btn-sm" data-action="lab-combine" ${labSlots.length < 2 ? 'disabled style="opacity:0.5;"' : ''}>✨ ประกอบร่าง!</button>
+          <button class="btn btn-soft btn-sm" data-action="lab-clear">ล้างช่อง</button>
+          <button class="btn btn-outline btn-sm" data-action="lab-hint">💡 ขอคำใบ้สูตร</button>
+        </div>
+      </div>
+
+      ${resultHTML}
+
+      <div class="card" style="margin-bottom:14px;">
+        <div class="section-header" style="margin-bottom:8px;">
+          <strong style="font-size:14.5px;">🧱 ตัวต่ออักษร (${unlockedTiles.length} ตัว)</strong>
+          <button class="btn btn-soft btn-sm" data-action="lab-toggle-all" style="padding:5px 10px;font-size:12px;">
+            ${labShowAllTiles ? 'แสดงเฉพาะที่เรียนแล้ว' : `แสดงทุกตัวต่อ (${C.LAB_TILES.length})`}
+          </button>
+        </div>
+        <div class="lab-palette">${paletteHTML}</div>
+      </div>
+
+      <div class="card">
+        <strong style="display:block;font-size:14.5px;margin-bottom:8px;">🏆 สมุดสะสมคำที่ค้นพบ (${st.discoveredLab.length})</strong>
+        ${discoveredChips ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">${discoveredChips}</div>` : `<p style="margin:0;font-size:13px;color:var(--ink-muted);">ลองกด 火 + 山 แล้วกด "ประกอบร่าง!" เพื่อเริ่มต้นสะสมได้เลยครับ!</p>`}
+      </div>
+    `;
+  }
+
+  // ==================== TAB 4: VISUAL LIBRARY, EXPLORE VAULT & 2,000-CHAR ATLAS ====================
+  function getKnownCharSet() {
+    const st = S.getState();
+    const known = new Set();
+    for (const id of Object.keys(st.srs || {})) {
+      const it = C.getItem(id);
+      if (!it) continue;
+      for (const ch of Array.from(it.hanzi)) known.add(ch);
+    }
+    return known;
+  }
+
+  function renderLibraryCardsHTML(sourceList = null) {
+    const st = S.getState();
+    const q = stripToneMarks(libSearch.trim());
+    const pyQuery = Q.flat(libSearch.trim());
+    const pool = sourceList || (C.CORE_ITEMS || C.ITEMS);
+
+    const filtered = pool.filter((it) => {
+      if (!sourceList) {
+        if (libFilter === 'stars' && !st.stars.includes(it.id)) return false;
+        if (libFilter === 'block' && it.type !== 'block') return false;
+        if (libFilter === 'compound' && it.type !== 'compound') return false;
+        if (libFilter === 'idiom' && it.type !== 'idiom') return false;
+        if (libFilter === 'picto' && !(P.has(it.hanzi) || it.artImage)) return false;
+        if (libFilter === 'art' && !(it.artImage || (VIS && VIS.isStrongPictureItem(it)))) return false;
+        if (libFilter.startsWith('hsk') && it.tierId !== libFilter) return false;
+        if (libFilter.startsWith('ch') && it.chapterId !== libFilter) return false;
+        if (libFilter === 'mastered' && S.getMasteryLevel(it.id) !== 'mastered') return false;
+      }
+
+      if (!q) return true;
+      return (
+        it.hanzi.includes(libSearch.trim()) ||
+        stripToneMarks(it.pinyin).includes(q) ||
+        (pyQuery && (Q.flat(it.pinyin).includes(pyQuery) || Q.numbered(it).includes(pyQuery))) ||
+        it.meaning.toLowerCase().includes(q) ||
+        (it.thaiRead || '').toLowerCase().includes(q)
+      );
+    });
+
+    if (!filtered.length) {
+      return `<div class="card" style="text-align:center;color:var(--ink-muted);">ไม่พบคำที่ค้นหา ลองเปลี่ยนคำค้นหรือตัวกรองดูนะครับ</div>`;
+    }
+
+    const slice = filtered.slice(0, libLimit);
+    const cardsHTML = slice.map((it) => {
+      const mastery = S.getMasteryLevel(it.id);
+      const sz = it.hanzi.length >= 4 ? '18px' : it.hanzi.length === 3 ? '22px' : '25px';
+      const thumb = VIS && VIS.isStrongPictureItem(it) ? `<div class="dict-thumb">${VIS.renderPurePicture(it, { size: 52 })}</div>` : '';
+      return `
+        <button class="dict-card" data-action="open-detail" data-id="${esc(it.id)}">
+          <span class="mastery-dot ${mastery}" title="สถานะ: ${mastery}"></span>
+          ${thumb}
+          <div class="dc-hanzi" style="font-size:${sz};">${C.colorizeHanziHTML(it.hanzi, it.tones, st.settings.showToneColors)}</div>
+          <div class="dc-py">${C.colorizePinyinHTML(it.pinyin, it.tones, st.settings.showToneColors)}</div>
+          <div class="dc-th">${esc(it.meaning.split('/')[0].trim())}</div>
+        </button>
+      `;
+    }).join('');
+
+    const moreBtn = filtered.length > libLimit
+      ? `<button class="btn btn-soft btn-block" style="margin-top:12px;" data-action="lib-load-more">แสดงเพิ่มเติม (กำลังแสดง ${slice.length}/${filtered.length} คำ)</button>`
+      : `<div style="text-align:center;font-size:12px;color:var(--ink-light);margin-top:10px;">แสดงครบทั้งหมด ${filtered.length} คำ</div>`;
+
+    return `<div class="dict-grid">${cardsHTML}</div>${moreBtn}`;
+  }
+
+  function renderExploreVaultHTML() {
+    const cols = C.EXPLORE_COLLECTIONS || [];
+    if (activeExploreColId) {
+      const col = cols.find((c) => c.id === activeExploreColId);
+      if (!col) { activeExploreColId = null; return renderExploreVaultHTML(); }
+      return `
+        <div class="section-header" style="margin-bottom:10px;">
+          <button class="btn btn-soft btn-sm" data-action="close-explore-col">← รวมคอลเลกชัน</button>
+          <button class="btn btn-primary btn-sm" data-action="explore-visual-game" data-col="${esc(col.id)}">🎨 เล่นเกมภาพหมวดนี้</button>
+        </div>
+        <div class="card" style="margin-bottom:12px;padding:15px;">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">
+            <span style="font-size:26px;">${col.icon}</span>
+            <div>
+              <strong style="font-size:16.5px;display:block;">${esc(col.title)} (${col.items.length} คำ)</strong>
+              <small style="color:var(--ink-muted);">${esc(col.subtitle)}</small>
+            </div>
+          </div>
+        </div>
+        <div class="explore-note">🧭 คำในหมวดนี้เลือกสำรวจและเล่นเกมภาพได้อย่างสบายใจ — ระบบจะ <b>ไม่เพิ่มเข้าคิวทบทวนอัตโนมัติ</b> จนกว่าคุณจะกด "+ เก็บเข้าคิวทบทวน" ในการ์ดที่อยากจำเอง</div>
+        <div class="search-row">
+          <input id="lib-search-input" class="search-input" type="search" placeholder="ค้นหาในหมวด ${esc(col.title)}..." value="${esc(libSearch)}" />
+        </div>
+        <div id="lib-results-container">${renderLibraryCardsHTML(col.items)}</div>
+      `;
+    }
+
+    const cards = cols.map((col) => `
+      <div class="explore-card">
+        <div class="explore-card-head">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span class="explore-icon">${col.icon}</span>
+            <div>
+              <strong style="font-size:15.5px;display:block;line-height:1.25;">${esc(col.title)}</strong>
+              <span style="font-size:12px;color:var(--ink-muted);font-weight:700;">${col.items.length} คำต่อยอด</span>
+            </div>
+          </div>
+        </div>
+        <p style="font-size:13px;color:var(--ink-muted);margin:0;">${esc(col.subtitle)}</p>
+        <div style="display:flex;flex-wrap:wrap;gap:5px;margin:2px 0 4px;">
+          ${col.items.slice(0, 5).map((it) => `<span class="hanzi-chip" style="font-size:13px;">${esc(it.hanzi)}</span>`).join('')}
+        </div>
+        <div style="display:flex;gap:8px;margin-top:auto;">
+          <button class="btn btn-soft btn-sm" style="flex:1;" data-action="open-explore-col" data-col="${esc(col.id)}">เปิดสำรวจ</button>
+          <button class="btn btn-primary btn-sm" style="flex:1;" data-action="explore-visual-game" data-col="${esc(col.id)}">🎨 เกมภาพ</button>
+        </div>
+      </div>
+    `).join('');
+
+    return `
+      <div class="explore-note">🌿 <b>คลังคำศัพท์ต่อยอด (${(C.EXPLORE_ITEMS || []).length} คำ)</b> — หยิบมาอ่านเล่นหรือเล่นเกมภาพก่อนนอนตามหัวข้อที่ชอบได้โดยไม่เพิ่มการบ้านค้างในคิวทบทวน SRS ครับ</div>
+      <div class="explore-grid">${cards}</div>
+    `;
+  }
+
+  function renderCharAtlasHTML() {
+    const atlas = C.CHAR_ATLAS || { all: [], foundation: [], practical: [], extend: [] };
+    const knownSet = getKnownCharSet();
+    const totalChars = atlas.all.length;
+    const knownTotal = atlas.all.filter((x) => knownSet.has(x.char)).length;
+
+    const bands = [
+      { id: 'foundation', label: `พื้นฐาน (${atlas.foundation.length})`, desc: '600 อักษรภาพและคำใช้บ่อยที่สุด — ฐานรากในการอ่านจีน' },
+      { id: 'practical', label: `ใช้งานจริง (${atlas.practical.length})`, desc: '900 อักษรคำประสม ประโยค และบทสนทนาในชีวิตประจำวัน' },
+      { id: 'extend', label: `ต่อยอด (${atlas.extend.length})`, desc: 'อักษรจากการอ่าน นิทาน วัฒนธรรม และคลังสำรวจ' }
+    ];
+
+    const list = atlas[atlasBand] || atlas.foundation;
+    const bandKnown = list.filter((x) => knownSet.has(x.char)).length;
+    const activeMeta = bands.find((b) => b.id === atlasBand) || bands[0];
+    const q = libSearch.trim();
+    const filtered = q ? atlas.all.filter((x) => x.char.includes(q) || (x.primaryItem && (stripToneMarks(x.primaryItem.pinyin).includes(stripToneMarks(q)) || x.primaryItem.meaning.includes(q)))) : list;
+    const slice = filtered.slice(0, atlasLimit);
+
+    const cells = slice.map((entry) => {
+      const it = entry.primaryItem;
+      const known = knownSet.has(entry.char);
+      const hasPic = P.has(entry.char);
+      const py = it && it.hanzi === entry.char ? it.pinyin : (it ? it.pinyin.split(' ')[0] : '');
+      return `
+        <button class="atlas-cell ${known ? 'known' : ''} ${hasPic ? 'has-pic' : ''}" data-action="open-detail" data-id="${esc(it ? it.id : '')}" title="${esc(entry.char)} · ${esc(it ? it.meaning : '')} (${entry.words.length} คำ)">
+          <span class="ac-ch" lang="zh-Hans">${esc(entry.char)}</span>
+          <span class="ac-py">${esc(py)}</span>
+        </button>
+      `;
+    }).join('');
+
+    return `
+      <div class="card" style="margin-bottom:14px;">
+        <div class="row-between" style="margin-bottom:8px;">
+          <strong style="font-size:16px;">🧱 เป้าหมาย ${totalChars.toLocaleString()} ตัวอักษรจีน</strong>
+          <span style="font-weight:800;color:var(--jade);">ผ่านตาแล้ว ${knownTotal} / ${totalChars} ตัว</span>
+        </div>
+        <div class="progress-track" style="margin-bottom:10px;"><div class="progress-fill" style="width:${Math.min(100, Math.round(knownTotal * 100 / Math.max(1, totalChars)))}%;"></div></div>
+        <div style="font-size:12.5px;color:var(--ink-muted);">จุดสีทองมุมซ้ายบน = มีภาพซ้อนอักษร SVG · กรอบสีเขียว = เคยฝึกในคิวแล้ว · แตะตัวอักษรใดก็ได้เพื่อดูภาพช่วยจำและคำที่ต่อยอด</div>
+      </div>
+
+      <div class="search-row">
+        <input id="lib-search-input" class="search-input" type="search" placeholder="ค้นหาตัวอักษรเดี่ยวจากทั้ง ${totalChars} ตัว..." value="${esc(libSearch)}" />
+      </div>
+
+      <div class="filter-pills">
+        ${bands.map((b) => `<button class="filter-pill ${atlasBand === b.id ? 'active' : ''}" data-action="atlas-band" data-band="${b.id}">${b.label}</button>`).join('')}
+      </div>
+
+      ${!q ? `<p style="font-size:13px;color:var(--ink-muted);margin:0 0 10px;">${activeMeta.desc} (ผ่านตาแล้ว ${bandKnown}/${list.length} ตัว)</p>` : ''}
+      <div class="atlas-grid">${cells}</div>
+      ${filtered.length > atlasLimit ? `<button class="btn btn-soft btn-block" style="margin-top:12px;" data-action="atlas-load-more">แสดงเพิ่มเติม (${slice.length}/${filtered.length} ตัว)</button>` : ''}
+    `;
+  }
+
+  function renderLibraryTab() {
+    const coreCount = (C.CORE_ITEMS || C.ITEMS).length;
+    const exploreCount = (C.EXPLORE_ITEMS || []).length;
+    const charCount = (C.CHAR_ATLAS && C.CHAR_ATLAS.all.length) || 0;
+
+    const subtabs = `
+      <div class="lib-subtabs">
+        <button class="lib-subtab ${libMode === 'core' ? 'active' : ''}" data-action="lib-mode" data-mode="core">
+          📚 คลังศัพท์หลัก
+          <small>${coreCount.toLocaleString()} คำ · HSK 1–4</small>
+        </button>
+        <button class="lib-subtab ${libMode === 'explore' ? 'active' : ''}" data-action="lib-mode" data-mode="explore">
+          🧭 สำรวจต่อยอด
+          <small>${exploreCount.toLocaleString()} คำ · 7 หมวด</small>
+        </button>
+        <button class="lib-subtab ${libMode === 'atlas' ? 'active' : ''}" data-action="lib-mode" data-mode="atlas">
+          🧱 แผนที่อักษร
+          <small>${charCount.toLocaleString()} ตัว (3 ส่วน)</small>
+        </button>
+      </div>
+    `;
+
+    let body = '';
+    if (libMode === 'explore') {
+      body = renderExploreVaultHTML();
+    } else if (libMode === 'atlas') {
+      body = renderCharAtlasHTML();
+    } else {
+      const filters = [
+        { id: 'all', label: `ทั้งหมด (${coreCount})` },
+        { id: 'stars', label: `ติดดาว (${S.getState().stars.length})` },
+        { id: 'hsk1', label: 'HSK 1' },
+        { id: 'hsk2', label: 'HSK 2' },
+        { id: 'hsk3', label: 'HSK 3' },
+        { id: 'hsk4', label: 'HSK 4' },
+        { id: 'picto', label: `🎨 ภาพซ้อนอักษร (${(C.CORE_ITEMS || C.ITEMS).filter((x) => P.has(x.hanzi) || x.artImage).length})` },
+        { id: 'block', label: `ตัวอักษรเดี่ยว (${(C.CORE_ITEMS || C.ITEMS).filter((x) => x.type === 'block').length})` },
+        { id: 'idiom', label: `🏮 สำนวนจีน (${C.IDIOMS.length})` },
+        { id: 'mastered', label: '⭐ จำแม่นแล้ว' }
+      ];
+      if (libFilter.startsWith('ch')) {
+        const ch = C.CHAPTERS.find((x) => x.id === libFilter);
+        filters.unshift({ id: libFilter, label: `บท ${ch ? ch.number : ''}: ${ch ? ch.title : libFilter}` });
+      }
+      const pillsHTML = filters
+        .map((f) => `<button class="filter-pill ${libFilter === f.id ? 'active' : ''}" data-action="lib-filter" data-filter="${f.id}">${f.label}</button>`)
+        .join('');
+
+      body = `
+        <div class="search-row">
+          <input id="lib-search-input" class="search-input" type="search" placeholder="ค้นหาจาก ${coreCount.toLocaleString()} คำหลัก (จีน / พินอิน / ไทย)..." value="${esc(libSearch)}" />
+        </div>
+        <div class="filter-pills">${pillsHTML}</div>
+        <div id="lib-results-container">${renderLibraryCardsHTML()}</div>
+      `;
+    }
+
+    mainEl.innerHTML = `
+      <div class="section-header">
+        <h2>📚 คลังศัพท์ &amp; สำรวจ</h2>
+        <button class="btn btn-soft btn-sm" data-action="open-tone-guide">🎵 4 วรรณยุกต์</button>
+      </div>
+      ${subtabs}
+      ${body}
+    `;
+
+    const input = document.getElementById('lib-search-input');
+    if (input) {
+      input.addEventListener('input', (e) => {
+        libSearch = e.target.value;
+        libLimit = 90;
+        atlasLimit = 120;
+        if (libMode === 'atlas') {
+          const caret = e.target.selectionStart;
+          renderLibraryTab();
+          const fresh = document.getElementById('lib-search-input');
+          if (fresh) { fresh.focus(); fresh.setSelectionRange(caret, caret); }
+          return;
+        }
+        const container = document.getElementById('lib-results-container');
+        if (container) {
+          const activeCol = libMode === 'explore' && activeExploreColId ? (C.EXPLORE_COLLECTIONS || []).find((c) => c.id === activeExploreColId) : null;
+          container.innerHTML = renderLibraryCardsHTML(activeCol ? activeCol.items : null);
+        }
+      });
+    }
+  }
+
+  function insightHTML(st) {
+    const stats=Object.entries(st.skills).filter(([,r])=>r.total).sort((a,b)=>a[1].ok/a[1].total-b[1].ok/b[1].total);
+    const delayed=Object.values(st.daily).reduce((r,d)=>[r[0]+d.remembered,r[1]+d.delayed],[0,0]);
+    const checks=st.completedLevels.filter(n=>C.getLevel(n).kind==='check').length;
+    return `<section class="card insights"><h3>จำได้เมื่อกลับมาทบทวน</h3>
+      <strong>${delayed[1]?`${pct(...delayed)}% · ${delayed[0]} / ${delayed[1]} ข้อ`:'ยังไม่มีผลทบทวนข้ามวัน'}</strong>
+      <p>นับข้อฝึกคำเดี่ยวที่ถึงกำหนดและห่างจากครั้งก่อนอย่างน้อย 20 ชั่วโมง รวมข้อเลือกตอบ ไม่นับการเปิดภาพใบ้หรือประเมินตัวเอง</p>
+      <h3>ความแม่นยำแต่ละทักษะ</h3>
+      ${stats.map(([k,r])=>`<div class="skill-line"><span>${skillLabels[k]}</span><div class="track"><i style="width:${pct(r.ok,r.total)}%"></i></div><b>${r.ok}/${r.total}</b></div>`).join('')||'<p>ทำแบบฝึกหัดเพื่อเริ่มเก็บสถิติ</p>'}
+      <p>ผ่านด่านทดสอบสะสม ${checks}/60 ด่าน · ข้ามไว้ ${st.placedOutThrough-st.completedLevels.filter(n=>n<=st.placedOutThrough).length} เลเวล</p>
+      <div class="medals">${[[st.completedLevels.length>=1,'ก้าวแรก'],[S.getActiveStreak()>=3,'ต่อเนื่อง 3 วัน'],[checks>=1,'ผ่านจุดทดสอบ'],[delayed[0]>=30,'จำได้ 30 ครั้ง']].map(([unlocked,name])=>`<span class="${unlocked?'won':''}">${icons(unlocked?'trophy':'lock')}${name}</span>`).join('')}</div>
+    </section>`;
+  }
+  function reviewExtras(){
+    const st=S.getState(),weak=getWeak();
+    return `<div class="card fixes"><h3>ฝึกเฉพาะคำของฉัน</h3>
+      <p>คำที่ตอบผิดจะอยู่ที่นี่จนกว่าจะตอบถูกชดเชยครบ ฝึกครั้งละไม่เกิน 6 คำ</p>
+      <div class="tokens">${weak.slice(0,8).map(id=>`<button data-action="open-detail" data-id="${id}">${C.getItem(id).hanzi}</button>`).join('')}</div>
+      <div class="btn-group"><button class="btn btn-primary" data-action="weak" ${weak.length?'':'disabled'}>แก้คำผิด (${weak.length})</button>
+      <button class="btn btn-soft" data-action="star-drill" ${st.stars.length?'':'disabled'}>คำติดดาว (${st.stars.length})</button></div>
+    </div>`;
+  }
+
+  // ==================== TAB 5: STATS, TIER PROGRESS & SYNC ====================
+  function renderStatsTab() {
+    const st = S.getState();
+    const allIds = (C.ALL_ITEMS || C.ITEMS).map((i) => i.id);
+    const learnedCount = S.getLearnedItems(allIds).length;
+    const masteredCount = allIds.filter((id) => S.getMasteryLevel(id) === 'mastered').length;
+    const knownCharCount = getKnownCharSet().size;
+    const totalAtlasChars = (C.CHAR_ATLAS && C.CHAR_ATLAS.all.length) || 2000;
+    const week = S.getLast7DaysActivity();
+    const maxAct = Math.max(4, ...week.map((w) => w.count));
+
+    const weekHTML = week.map((d) => {
+      const h = d.count > 0 ? Math.max(16, Math.round((d.count / maxAct) * 82)) : 8;
+      return `
+        <div class="week-bar-col">
+          <span style="font-size:11px;font-weight:700;color:var(--ink-light);">${d.count || ''}</span>
+          <div class="week-bar ${d.isToday ? 'today' : d.count > 0 ? 'filled' : ''}" style="height:${h}px;"></div>
+          <span style="font-size:11.5px;font-weight:700;color:${d.isToday ? 'var(--red)' : 'var(--ink-muted)'};">${d.label}</span>
+        </div>
+      `;
+    }).join('');
+
+    const tierRows = C.TIERS.map((t) => {
+      const done = t.levelNums.filter((n) => st.completedLevels.includes(n)).length;
+      const pct = Math.round((done / Math.max(1, t.levelNums.length)) * 100);
+      return `
+        <div class="tier-progress-row">
+          <span style="min-width:56px;color:${t.color};">${esc(t.badge)}</span>
+          <div class="progress-track"><div class="progress-fill" style="width:${pct}%;background:${t.color};"></div></div>
+          <span style="min-width:68px;text-align:right;color:var(--ink-muted);">${done}/${t.levelNums.length}</span>
+        </div>
+      `;
+    }).join('');
+
+    const voices = A.getVoices();
+    const voiceOpts = [
+      `<option value="">อัตโนมัติ (แนะนำเสียงจีนกลางที่ดีที่สุด)</option>`,
+      ...voices.map((v) => `<option value="${esc(v.name)}" ${st.settings.voiceName === v.name ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`)
+    ].join('');
+
+    mainEl.innerHTML = `
+      <div class="section-header">
+        <h2>📊 สถิติ &amp; ตั้งค่า</h2>
+        <button class="btn btn-outline btn-sm" data-action="open-placement">🎯 วัดระดับ</button>
+      </div>
+
+      <div class="srs-summary-grid" style="grid-template-columns:repeat(2,1fr);">
+        <div class="stat-mini"><div class="val" style="color:var(--red);">${learnedCount}</div><div class="lbl">คำในคิวฝึก</div></div>
+        <div class="stat-mini"><div class="val" style="color:var(--blue);">${knownCharCount} / ${totalAtlasChars}</div><div class="lbl">ตัวอักษรที่รู้จัก</div></div>
+        <div class="stat-mini"><div class="val" style="color:var(--jade);">${st.completedLevels.length}/${C.LEVELS.length}</div><div class="lbl">เลเวลที่ผ่าน</div></div>
+        <div class="stat-mini"><div class="val" style="color:var(--gold);">${masteredCount}</div><div class="lbl">จำแม่นแล้ว</div></div>
+      </div>
+
+      <div class="card" style="margin-bottom:14px;">
+        <strong style="font-size:15px;display:block;margin-bottom:4px;">🎓 ความคืบหน้าแต่ละระดับ HSK 1–4</strong>
+        ${tierRows}
+      </div>
+
+      <div class="card" style="margin-bottom:14px;">
+        <strong style="font-size:15px;">จำนวนข้อที่ฝึก 7 วันล่าสุด</strong>
+        <div class="week-bars">${weekHTML}</div>
+      </div>
+      ${insightHTML(st)}
+
+      <div class="card" style="margin-bottom:14px;">
+        <strong style="font-size:16px;display:block;margin-bottom:4px;">ตั้งค่าการเรียนรู้และเสียง</strong>
+        <div class="setting-row">
+          <div><label>ฝึกแบบสบาย ๆ</label><small>ซ่อน XP สถิติต่อเนื่อง และวงเป้าหมายระหว่างฝึก</small></div>
+          <button class="toggle-switch ${st.settings.focusMode?'on':''}" role="switch" aria-label="ฝึกแบบสบาย ๆ" aria-checked="${st.settings.focusMode}" data-action="toggle-setting" data-key="focusMode"></button>
+        </div>
+        <div class="setting-row"><label for="theme-mode">รูปแบบหน้าจอ</label>
+          <select class="setting-select" id="theme-mode">${[['system','ตามระบบ'],['light','สว่าง'],['dark','มืด']].map(([v,t])=>`<option value="${v}" ${st.settings.theme===v?'selected':''}>${t}</option>`).join('')}</select>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <label>แหล่งเสียงอ่านภาษาจีนกลาง</label>
+            <small>โหมดออนไลน์ส่งเฉพาะข้อความที่อ่านให้ Youdao หรือ Google</small>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <select id="sel-audio-source" class="setting-select">
+              <option value="auto" ${(st.settings.audioSource || 'auto') === 'auto' ? 'selected' : ''}>อัตโนมัติ (MP3 ชัดเจน)</option>
+              <option value="google" ${st.settings.audioSource === 'google' ? 'selected' : ''}>เสียงจีน Google (MP3)</option>
+              <option value="youdao" ${st.settings.audioSource === 'youdao' ? 'selected' : ''}>เสียงจีน Youdao (MP3)</option>
+              <option value="browser" ${st.settings.audioSource === 'browser' ? 'selected' : ''}>เสียงในเครื่อง (ออฟไลน์)</option>
+            </select>
+            <button class="icon-btn-sm" data-action="test-voice" title="ทดสอบเสียง">🔊</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <label>เสียงออฟไลน์ในเบราว์เซอร์</label>
+            <small>${voices.length ? `พบ ${voices.length} เสียงจีนในเครื่อง (ใช้เมื่อไม่มีเน็ต)` : 'ใช้เมื่อเปิดโหมดออฟไลน์'}</small>
+          </div>
+          <select id="sel-voice" class="setting-select">${voiceOpts}</select>
+        </div>
+
+        <div class="setting-row">
+          <div><label>ความเร็วเสียงพูดเริ่มต้น</label><small>ปรับให้ฟังทันสบายๆ</small></div>
+          <select id="sel-speed" class="setting-select">
+            <option value="0.72" ${st.settings.defaultSpeed === 0.72 ? 'selected' : ''}>ช้าชัด (0.72x)</option>
+            <option value="0.92" ${st.settings.defaultSpeed === 0.92 ? 'selected' : ''}>พอดี (0.92x)</option>
+            <option value="1.05" ${st.settings.defaultSpeed === 1.05 ? 'selected' : ''}>ธรรมชาติ (1.05x)</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <div><label>แยกสีตาม 4 เสียงวรรณยุกต์</label><small><span class="tone-1">เสียง1</span> · <span class="tone-2">เสียง2</span> · <span class="tone-3">เสียง3</span> · <span class="tone-4">เสียง4</span></small></div>
+          <button class="toggle-switch ${st.settings.showToneColors ? 'on' : ''}" data-action="toggle-setting" data-key="showToneColors" role="switch" aria-label="สีวรรณยุกต์" aria-checked="${st.settings.showToneColors}"></button>
+        </div>
+
+        <div class="setting-row">
+          <div><label>แสดงคำอ่านเทียบเสียงไทย</label><small>ช่วยอ่านออกเสียงเบื้องต้น</small></div>
+          <button class="toggle-switch ${st.settings.showThaiPhonetic ? 'on' : ''}" data-action="toggle-setting" data-key="showThaiPhonetic" role="switch" aria-label="คำอ่านไทย" aria-checked="${st.settings.showThaiPhonetic}"></button>
+        </div>
+
+        <div class="setting-row">
+          <div><label>เสียงเอฟเฟกต์ UI</label><small>เสียงดนตรีเพนทาโทนิกเบาๆ</small></div>
+          <button class="toggle-switch ${st.settings.soundEffects ? 'on' : ''}" data-action="toggle-setting" data-key="soundEffects" role="switch" aria-label="เสียงเอฟเฟกต์" aria-checked="${st.settings.soundEffects}"></button>
+        </div>
+
+        <div class="setting-row">
+          <div><label>🎆 พลุและประกายดาวฉลองความสำเร็จ</label><small>ยิงพลุเล็กๆ เมื่อตอบถูก ประกอบคำ ผ่านเลเวล หรือครบเป้า</small></div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="btn btn-soft btn-sm" data-action="test-fireworks" style="min-height:36px;padding:0 10px;">🎆 ทดสอบ</button>
+            <button class="toggle-switch ${st.settings.celebrationFx !== false ? 'on' : ''}" data-action="toggle-setting" data-key="celebrationFx" role="switch" aria-label="เอฟเฟกต์พลุฉลอง" aria-checked="${st.settings.celebrationFx !== false}"></button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div><label>ปลดล็อกครบทุก 500 เลเวล (โหมดอิสระ)</label><small>เลือกเรียนเลเวลใดก็ได้ทันทีในทุก HSK</small></div>
+          <button class="toggle-switch ${st.settings.unlockAll ? 'on' : ''}" data-action="toggle-setting" data-key="unlockAll" role="switch" aria-label="โหมดอิสระ" aria-checked="${st.settings.unlockAll}"></button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:14px;">
+        <strong style="font-size:15px;display:block;margin-bottom:6px;">💾 สำรองและย้ายข้อมูล (คอม ↔ มือถือ/แท็บเล็ต)</strong>
+        <p style="margin:0 0 10px;font-size:13px;color:var(--ink-muted);">
+          ข้อมูลเก็บในเบราว์เซอร์นี้ การล้างข้อมูลเว็บไซต์อาจทำให้ประวัติหาย หากต้องการย้ายความคืบหน้าไปมือถือ แท็บเล็ต Samsung หรือคอมอีกเครื่อง ใช้รหัสย้ายเครื่องหรือไฟล์สำรองได้ทันที:
+        </p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <button class="btn btn-jade btn-sm" data-action="copy-transfer-code">📋 คัดลอกรหัสย้ายเครื่อง</button>
+          <button class="btn btn-outline btn-sm" data-action="paste-transfer-code">📥 วางรหัสย้ายเครื่อง</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-soft btn-sm" data-action="export-backup">⬇️ ส่งออกไฟล์ .json</button>
+          <button class="btn btn-soft btn-sm" data-action="import-backup">⬆️ กู้คืนไฟล์ .json</button>
+          <button class="btn btn-outline btn-sm" style="color:var(--red);" data-action="reset-all">🗑️ รีเซ็ตทั้งหมด</button>
+        </div>
+        <input type="file" id="import-file-input" accept="application/json" class="hidden" />
+      </div>
+
+      <div class="card pwa-guide-card">
+        <strong style="font-size:15px;display:block;margin-bottom:8px;">📱 ติดตั้งเป็นแอป (PWA) · รองรับมือถือและ Samsung Galaxy Tab</strong>
+        <div class="pwa-status-pills">
+          <span class="pwa-pill ${location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? 'ok' : 'warn'}">
+            ${location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? '✓ เปิดผ่าน HTTPS/Localhost แล้ว' : '⚠️ ต้องเปิดผ่านลิงก์เว็บ HTTPS (เช่น GitHub Pages)'}
+          </span>
+          <span class="pwa-pill ${swStatus === 'ready' ? 'ok' : 'warn'}">
+            ${swStatus === 'ready' ? '✓ Service Worker v2.5 พร้อมติดตั้ง' : swStatus === 'file' ? 'เปิดจากไฟล์ตรง (ยังติดตั้งไม่ได้)' : 'กำลังเตรียมระบบออฟไลน์...'}
+          </span>
+          <span class="pwa-pill ${window.matchMedia && window.matchMedia('(display-mode: standalone)').matches ? 'ok' : ''}">
+            ${window.matchMedia && window.matchMedia('(display-mode: standalone)').matches ? '✓ เปิดในโหมดแอปติดเครื่องแล้ว' : 'โหมดเบราว์เซอร์'}
+          </span>
+        </div>
+        ${deferredInstallPrompt ? `<button class="btn btn-primary btn-block" style="margin-bottom:10px;" data-action="pwa-install">📲 ติดตั้ง ZìLè v2.5 ลงเครื่องนี้ทันที</button>` : ''}
+        <div class="pwa-steps-box">
+          <strong>📌 วิธีติดตั้งบน Samsung Galaxy Tab (เช่น Tab S9 FE):</strong>
+          <ol>
+            <li>เปิดลิงก์เว็บ <b>HTTPS</b> (เช่น GitHub Pages) ใน <b>Google Chrome</b> หรือ <b>Samsung Internet</b> (ห้ามเปิดผ่านแอปแชทหรือไฟล์ .html ในเครื่องตรงๆ)</li>
+            <li><b>ใน Chrome บนแท็บเล็ต:</b> จอแท็บเล็ตจะใช้แถบแบบคอม แตะไอคอน <b>📥 (ติดตั้งแอป)</b> ที่มุมขวาของช่องพิมพ์ URL หรือแตะ <b>⋮ มุมขวาบน → เพิ่มลงหน้าจอหลัก → ติดตั้งแอป</b></li>
+            <li><b>ใน Samsung Internet:</b> แตะไอคอนลูกศรลง <b>↓</b> ในช่อง URL หรือแตะ <b>≡ มุมขวาล่าง → เพิ่มหน้าไปยัง → หน้าจอหลัก</b></li>
+            <li>เวอร์ชัน 2.5 รองรับทั้งแนวตั้ง แนวนอน และแบ่งจอ (Split-Screen / DeX) บนแท็บเล็ตแล้วครับ</li>
+          </ol>
+        </div>
+      </div>
+    `;
+
+    const selAudioSource = document.getElementById('sel-audio-source');
+    if (selAudioSource) selAudioSource.addEventListener('change', (e) => { S.updateSettings({ audioSource: e.target.value }); A.speak('你好，欢迎学习中文！'); });
+    const selVoice = document.getElementById('sel-voice');
+    if (selVoice) selVoice.addEventListener('change', (e) => { S.updateSettings({ voiceName: e.target.value }); A.speak('你好，欢迎学习中文！'); });
+    const selSpeed = document.getElementById('sel-speed');
+    if (selSpeed) selSpeed.addEventListener('change', (e) => { S.updateSettings({ defaultSpeed: Number(e.target.value) }); A.speak('你好，欢迎学习中文！'); });
+
+    const importInput = document.getElementById('import-file-input');
+    if (importInput) {
+      importInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        if(file.size>3000000)return showToast('ไฟล์ใหญ่เกินไป');
+        if(!confirm('แทนที่ความคืบหน้าบนเครื่องนี้ด้วยข้อมูลจากไฟล์หรือไม่'))return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try { S.importJSON(String(reader.result));openChapters.clear();chapterInit=false; showToast('กู้คืนข้อมูลสำเร็จ!'); render(); }
+          catch (_) { showToast('ไฟล์สำรองไม่ถูกต้อง'); }
+        };
+        reader.readAsText(file);
+      });
+    }
+  }
+
+  // ==================== MODALS (DETAIL, 4-TONE STUDIO, PLACEMENT TEST) ====================
+  let modalState = null;
+
+  function openDetailModal(itemId) {
+    const item = C.getItem(itemId);
+    if (!item) return;
+    if(storyPlayState.playing){stopStoryPlayback();render();}
+    W.destroy();
+    if (M) M.destroy();
+    activeMouthCtrl = null;
+    modalState = {
+      type: 'detail',
+      item,
+      opacity: S.getState().settings.overlayOpacity,
+      visualMode: 'picto',
+      showTrace: false,
+      traceCharIdx: 0,
+      showMouth: false,
+      mouthSylIdx: 0
+    };
+    renderModal();
+  }
+
+  function openToneGuideModal() {
+    if (M) M.destroy();
+    activeMouthCtrl = null;
+    modalState = { type: 'tones' };
+    renderModal();
+  }
+
+  function openMouthTrainerModal(zh = '吃', py = 'chī') {
+    W.destroy();
+    if (M) M.destroy();
+    activeMouthCtrl = null;
+    modalState = { type: 'mouth-trainer', zh, py };
+    renderModal();
+  }
+
+  function openPlacementModal() {
+    modalState = {
+      type: 'placement',
+      step: 'intro', // 'intro' | 'test' | 'result'
+      qIdx: 0,
+      bandScores: { 1: 0, 2: 0, 3: 0, 4: 0 },
+      totalCorrect: 0,
+      recommendedLevel: 1
+    };
+    renderModal();
+  }
+
+  function closeModal() {
+    V.reset();
+    W.destroy();
+    if (M) M.destroy();
+    activeMouthCtrl = null;
+    A.stop();playToken++;
+    modalState=null;
+    modalRoot.innerHTML = '';
+    if(activeSession?.showTrace || activeSession?.showMouth)render();
+  }
+
+
+  function computePlacementTarget(scores){
+    return scores[1]<2?1:scores[2]<2?C.firstStep[21]:scores[3]<2?C.firstStep[41]:scores[4]<2?C.firstStep[96]:C.firstStep[156];
+  }
+  function renderModal() {
+    V.reset();
+    if (!modalState) {
+      modalRoot.innerHTML = '';
+      return;
+    }
+
+    if (modalState.type === 'detail') {
+      const item = modalState.item;
+      const inSrs = Boolean(S.getState().srs[item.id]);
+      modalRoot.innerHTML = `
+        <div class="modal-backdrop" data-action="close-modal-backdrop" role="dialog" aria-modal="true" aria-label="รายละเอียดการ์ดคำศัพท์">
+          <div class="modal-sheet">
+            <div class="section-header" style="margin-bottom:10px;">
+              <strong style="font-size:16px;">รายละเอียดการ์ด (${item.levelNum ? `Lv.${item.levelNum}` : esc(item.isExplore ? item.collectionTitle || 'สำรวจต่อยอด' : item.tierBadge)})</strong>
+              <button class="icon-btn-sm" aria-label="ปิดหน้าต่าง" data-action="close-modal">✕</button>
+            </div>
+            ${renderStudyCardHTML(item, {
+              opacity: modalState.opacity,
+              visualMode: modalState.visualMode,
+              showTrace: modalState.showTrace,
+              traceCharIdx: modalState.traceCharIdx,
+              showMouth: modalState.showMouth
+            })}
+            <div style="display:flex;gap:8px;margin-top:12px;">
+              <button class="btn ${inSrs ? 'btn-soft' : 'btn-jade'} btn-block" data-action="add-to-srs" data-id="${esc(item.id)}">
+                ${inSrs ? '✓ อยู่ในคิวทบทวน SRS แล้ว (ทบทวนทันที)' : '+ เพิ่มเข้าคิวทบทวน SRS'}
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      if (modalState.showMouth) mountActiveMouthAnimator(item, modalState.mouthSylIdx);
+      if (modalState.showTrace) mountActiveStrokeWriter(item, modalState.traceCharIdx);
+      return;
+    }
+
+    if (modalState.type === 'mouth-trainer') {
+      modalRoot.innerHTML = `
+        <div class="modal-backdrop" data-action="close-modal-backdrop" role="dialog" aria-modal="true" aria-label="สตูดิโอฝึกออกเสียงด้วยรูปปากและลิ้น">
+          <div class="modal-sheet">
+            <div class="section-header" style="margin-bottom:8px;">
+              <h2 style="font-size:18px;">👄 สตูดิโอรูปปากและลิ้น (เสียงจีนสำหรับคนไทย)</h2>
+              <button class="icon-btn-sm" aria-label="ปิดหน้าต่าง" data-action="close-modal">✕</button>
+            </div>
+            <p style="margin:0 0 10px;font-size:13.5px;color:var(--ink-muted);">แตะเสียงด้านล่างเพื่อเทียบ <b>ตำแหน่งปลายลิ้น กลางลิ้น รูปปาก และแรงลม</b> จากมุมมองด้านข้างแบบเรียลไทม์ครับ</p>
+            <div id="mouth-trainer-mount"></div>
+          </div>
+        </div>
+      `;
+      setTimeout(() => {
+        if (M && document.getElementById('mouth-trainer-mount')) {
+          M.mountTrainer('mouth-trainer-mount', modalState.zh, modalState.py);
+        }
+      }, 20);
+      return;
+    }
+
+    if (modalState.type === 'tones') {
+      const curves = {
+        1: '<path d="M12 18 L88 18" stroke="#E5483A" stroke-width="5" stroke-linecap="round"/>',
+        2: '<path d="M14 44 Q50 34 86 14" fill="none" stroke="#D98218" stroke-width="5" stroke-linecap="round"/>',
+        3: '<path d="M12 32 Q42 54 58 46 Q74 36 88 22" fill="none" stroke="#1E8A72" stroke-width="5" stroke-linecap="round"/>',
+        4: '<path d="M16 14 Q52 28 84 48" fill="none" stroke="#2B72C4" stroke-width="5" stroke-linecap="round"/>'
+      };
+      const cards = C.TONE_GUIDE.map((t) => `
+        <button class="tone-card" data-action="play-tone" data-tone="${t.tone}" data-zh="${esc(t.sampleZh)}">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+            <span style="font-weight:800;font-size:14px;color:${t.color};">เสียงที่ ${t.tone} (${t.symbol})</span>
+            <span style="font-family:var(--font-zh);font-size:24px;font-weight:800;color:${t.color};">${t.sampleZh}</span>
+          </div>
+          <svg viewBox="0 0 100 60" width="100%" height="44" style="background:var(--bg-soft);border-radius:10px;margin-bottom:6px;">${curves[t.tone]}</svg>
+          <div style="font-weight:800;font-size:16px;color:${t.color};">${t.samplePinyin} · "${t.meaning}"</div>
+          <div style="font-size:12px;font-weight:700;color:var(--ink);margin-top:2px;">${t.thaiApprox}</div>
+          <div style="font-size:11.5px;color:var(--ink-muted);margin-top:3px;">${t.desc}</div>
+        </button>
+      `).join('');
+
+      modalRoot.innerHTML = `
+        <div class="modal-backdrop" data-action="close-modal-backdrop" role="dialog" aria-modal="true" aria-label="คู่มือ 4 เสียงวรรณยุกต์จีน">
+          <div class="modal-sheet">
+            <div class="section-header">
+              <h2 style="font-size:18px;">🎵 คู่มือ 4 เสียงวรรณยุกต์จีน</h2>
+              <button class="icon-btn-sm" aria-label="ปิดหน้าต่าง" data-action="close-modal">✕</button>
+            </div>
+            <p style="margin:0 0 12px;font-size:13.5px;color:var(--ink-muted);">แตะการ์ดเพื่อฟัง <b>ระดับเสียงสูง-ต่ำ</b> ตามด้วย <b>เสียงอ่านจริง</b></p>
+            <div class="tone-grid">${cards}</div>
+            <div class="story-box" style="margin-top:12px;margin-bottom:0;">
+              <strong>💡 เคล็ดลับจำง่าย</strong>
+              เมื่อเจอ <b>เสียง 3 ติดกัน 2 ตัว</b> (เช่น 你好 nǐ hǎo) ตัวแรกจะเปลี่ยนไปออกเสียงเป็น <b>เสียง 2</b> (ní hǎo — หนีห่าว) ครับ!
+            </div>
+            <button class="btn btn-jade btn-block" style="margin-top:12px;" data-action="open-mouth-trainer">👄 เปิดสตูดิโอรูปปากและลิ้น (ฝึกเสียงยาก zh/ch/sh/r · j/q/x · ü)</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (modalState.type === 'placement') {
+      if (modalState.step === 'intro') {
+        modalRoot.innerHTML = `
+          <div class="modal-backdrop" data-action="close-modal-backdrop" role="dialog" aria-modal="true" aria-label="สอบวัดระดับและข้ามด่าน">
+            <div class="modal-sheet">
+              <div class="section-header">
+                <h2 style="font-size:18px;">🎯 สอบวัดระดับ / ข้ามด่านพื้นฐาน</h2>
+                <button class="icon-btn-sm" aria-label="ปิดหน้าต่าง" data-action="close-modal">✕</button>
+              </div>
+              <p style="margin:0 0 14px;font-size:14px;color:var(--ink-muted);">
+                ตอบ 12 ข้อเพื่อหาจุดเริ่ม หรือเลือกระดับด้วยตัวเอง ย้อนกลับได้ทุกเมื่อ ด่านที่ข้ามจะไม่นับเป็นด่านที่ผ่าน
+              </p>
+
+              <button class="btn btn-primary btn-block" style="margin-bottom:14px;" data-action="placement-start">🚀 เริ่มสอบวัดระดับ 12 ข้อ (HSK 1–4)</button>
+
+              <div class="card" style="background:var(--bg-soft);">
+                <strong style="font-size:13.5px;display:block;margin-bottom:8px;">⚡ หรือเลือกข้ามไปเริ่มที่ระดับที่ต้องการทันที:</strong>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <button class="btn btn-outline btn-sm btn-block" data-action="placement-jump" data-target="1">HSK 1 · กลับไปเริ่มที่เลเวล 1</button>
+                  <button class="btn btn-outline btn-sm btn-block" data-action="placement-jump" data-target="93">HSK 2 · เลเวล 93</button>
+                  <button class="btn btn-outline btn-sm btn-block" data-action="placement-jump" data-target="217">HSK 3 · เลเวล 217</button>
+                  <button class="btn btn-outline btn-sm btn-block" data-action="placement-jump" data-target="353">HSK 4 · เลเวล 353</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (modalState.step === 'test') {
+        const q = C.PLACEMENT_BANK[modalState.qIdx];
+        const total = C.PLACEMENT_BANK.length;
+        const pct = Math.round(((modalState.qIdx + 1) / total) * 100);
+        const opts = shuffle(q.options.map((opt,idx)=>({opt,idx}))).map(({opt,idx}) => `
+          <button class="quiz-opt" style="padding:12px;" data-action="placement-pick" data-idx="${idx}">
+            <span class="opt-th" style="font-size:14.5px;">${esc(opt)}</span>
+          </button>
+        `).join('');
+
+        modalRoot.innerHTML = `
+          <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="แบบทดสอบวัดระดับ">
+            <div class="modal-sheet">
+              <div class="stage-header" style="margin-bottom:12px;">
+                <button class="icon-btn-sm" aria-label="ปิดหน้าต่าง" data-action="close-modal">✕</button>
+                <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+                <span class="stage-step-label">HSK ${q.band} · ${modalState.qIdx + 1}/${total}</span>
+              </div>
+              <h3 style="margin:0 0 12px;font-size:16.5px;">${esc(q.ask)}</h3>
+              <div class="quiz-stimulus" style="margin-bottom:14px;">
+                <div style="font-family:var(--font-zh);font-size:28px;font-weight:800;text-align:center;">${esc(q.zh)}</div>
+                <button class="btn btn-soft btn-sm" style="margin-top:8px;" data-action="speak" data-text="${esc(q.zh)}">🔊 ฟังเสียง</button>
+              </div>
+              <div class="quiz-options single-col">${opts}</div>
+            </div>
+          </div>
+        `;
+      } else if (modalState.step === 'result') {
+        const targetLv = modalState.recommendedLevel;
+        const tierLabel = targetLv >= 353 ? 'HSK 4 (ระดับก้าวหน้า)' : targetLv >= 477 ? 'HSK 3 (ระดับกลาง)' : targetLv >= 93 ? 'HSK 2 (ชีวิตประจำวัน)' : targetLv >= 47 ? 'HSK 1 ตอนปลาย' : 'HSK 1 เริ่มต้น';
+        modalRoot.innerHTML = `
+          <div class="modal-backdrop" data-action="close-modal-backdrop" role="dialog" aria-modal="true" aria-label="ผลสอบวัดระดับ">
+            <div class="modal-sheet" style="text-align:center;">
+              <div class="celebration-emoji">🎓</div>
+              <h2 style="margin:0 0 6px;">ผลวัดระดับของคุณ: ${esc(tierLabel)}</h2>
+              <p style="margin:0 0 16px;font-size:14px;color:var(--ink-muted);">
+                ตอบถูก ${modalState.totalCorrect}/${C.PLACEMENT_BANK.length} ข้อ — แนะนำให้เริ่มต้นที่ <b>เลเวล ${targetLv}</b> ${targetLv > 1 ? `(ระบบจะปลดล็อกและข้ามเลเวล 1–${targetLv - 1} ให้ทันที)` : ''}
+              </p>
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <button class="btn btn-primary btn-block" data-action="placement-jump" data-target="${targetLv}">
+                  ${targetLv > 1 ? `🚀 ข้ามไปเริ่มที่เลเวล ${targetLv} ทันที!` : '▶ เริ่มต้นที่เลเวล 1'}
+                </button>
+                <button class="btn btn-soft btn-block" data-action="close-modal">ไว้ทีหลัง</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+  }
+
+  // ==================== MASTER RENDER ====================
+  function render() {
+    V.reset();uiPrefs();updateHUD();
+    mainEl.dataset.page=activeSession?'session':activeTab;
+    if (activeSession) {
+      if(activeSession.phase==='quiz'&&S.getState().settings.quiet){
+        const a=activeSession,q=a.quizQuestions[a.quizIdx];
+        if(q.kind==='listen'&&!a.answered)a.quizQuestions[a.quizIdx]=Q.question('meaning',q.item,a.level?.items||C.ITEMS);
+      }
+      if (activeSession.mode === 'lesson') renderLessonSession();
+      else if (activeSession.mode === 'srs-flash') renderSrsFlashSession();
+      else if (activeSession.mode === 'srs-quiz') {
+        if (activeSession.phase === 'done') renderSrsQuizDone();
+        else renderQuizStage();
+      } else if (activeSession.mode === 'story') {
+        renderStorySession();
+      }
+      return;
+    }
+
+    if (activeTab === 'learn') renderLearnTab();
+    else if (activeTab === 'review') renderReviewTab();
+    else if (activeTab === 'lab') renderLabTab();
+    else if (activeTab === 'library') renderLibraryTab();
+    else if (activeTab === 'stats') renderStatsTab();
+  }
+
+  // ==================== EVENTS ====================
+  document.addEventListener('click', (e) => {
+    const target = e.target.closest('[data-action], .nav-item, #btn-tone-guide');
+    if (!target) return;
+
+    if (target.id === 'btn-tone-guide') { A.playSfx('tap'); openToneGuideModal(); return; }
+
+    if (target.classList.contains('nav-item')) {
+      A.playSfx('tap');
+      stopStoryPlayback();
+      W.destroy();
+      if (M) M.destroy();
+      activeMouthCtrl = null;
+      activeTab = target.dataset.tab;
+      activeSession = null;
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      render();
+      return;
+    }
+
+    const action = target.dataset.action;
+    if(action==='record'){playToken++;V.toggle(target,showToast);return;}
+    if(action==='speak'||action==='speak-slow'||action==='peek-part'){playToken++;V.pause();}
+
+    switch (action) {
+      case 'quick':quick();break;
+      case 'start-visual-mode': {
+        A.playSfx('tap');
+        const learned = S.getLearnedItems(keys).map((id) => C.getItem(id)).filter(Boolean);
+        const pool = learned.length >= 6 ? learned : (C.CORE_ITEMS || C.ITEMS).filter((x) => x.tierId === 'hsk1' || x.tierId === 'hsk2');
+        const qs = Q.buildVisualDeck(pool, 6);
+        beginQuiz(qs);
+        break;
+      }
+      case 'chapter-visual-game': {
+        A.playSfx('tap');
+        const chId = target.dataset.chapter;
+        const ch = C.CHAPTERS.find((c) => c.id === chId);
+        const chItems = [...(ch ? ch.levels.flatMap((l) => l.items) : []), ...(C.getChapterBonus ? C.getChapterBonus(chId) : [])];
+        const qs = Q.buildVisualDeck(chItems, 6);
+        beginQuiz(qs);
+        break;
+      }
+      case 'go-chapter-lib':
+        A.playSfx('tap');
+        activeTab = 'library';
+        libMode = 'core';
+        libFilter = target.dataset.chapter;
+        libSearch = '';
+        libLimit = 90;
+        render();
+        top();
+        break;
+      case 'lib-mode':
+        A.playSfx('tap');
+        libMode = target.dataset.mode;
+        libSearch = '';
+        libLimit = 90;
+        atlasLimit = 120;
+        if (libMode !== 'explore') activeExploreColId = null;
+        renderLibraryTab();
+        break;
+      case 'open-explore-col':
+        A.playSfx('tap');
+        activeExploreColId = target.dataset.col;
+        libSearch = '';
+        libLimit = 90;
+        renderLibraryTab();
+        top();
+        break;
+      case 'close-explore-col':
+        A.playSfx('tap');
+        activeExploreColId = null;
+        libSearch = '';
+        renderLibraryTab();
+        break;
+      case 'explore-visual-game': {
+        A.playSfx('tap');
+        const col = (C.EXPLORE_COLLECTIONS || []).find((c) => c.id === target.dataset.col);
+        if (!col || !col.items.length) return;
+        const qs = Q.buildVisualDeck(col.items, 6);
+        beginQuiz(qs);
+        if (activeSession) activeSession.isExplorePractice = true;
+        break;
+      }
+      case 'atlas-band':
+        A.playSfx('tap');
+        atlasBand = target.dataset.band;
+        atlasLimit = 120;
+        renderLibraryTab();
+        break;
+      case 'atlas-load-more':
+        atlasLimit += 120;
+        renderLibraryTab();
+        break;
+      case 'toggle-theme':
+        S.updateSettings({theme:document.documentElement.dataset.theme==='dark'?'light':'dark'});
+        uiPrefs();
+        if(activeTab==='stats'&&!activeSession)renderStatsTab();
+        break;
+      case 'quiet':{
+        const quiet=!S.getState().settings.quiet;V.reset();
+        stopStoryPlayback();S.updateSettings({quiet});uiPrefs();
+        if(quiet)skipAudio();
+        if(activeSession?.mode==='story')render();
+        showToast(quiet?'เปิดโหมดเงียบ · ฝึกด้วยการอ่าน':'เปิดเสียงแล้ว');
+        break;
+      }
+      case 'missed-only':drill([...new Set(activeSession.missed)]);break;
+      case 'weak':drill(getWeak());break;
+      case 'star-drill':drill(shuffle(S.getState().stars));break;
+      case 'star':{
+        S.star(target.dataset.id);
+        const chosen=S.getState().stars.includes(target.dataset.id);
+        target.setAttribute('aria-pressed',chosen);target.title=chosen?'เอาดาวออก':'ติดดาว';
+        if(chosen && FX) FX.sparkle(e.clientX, e.clientY, { count: 14 });
+        if(!activeSession&&activeTab==='library')renderLibraryTab();
+        if(!activeSession&&activeTab==='review')renderReviewTab();
+        break;
+      }
+      case 'skip-audio':skipAudio();break;
+      case 'forgot':grade(false);break;
+      case 'remove-token':
+      case 'push-token':
+      case 'token-check':{
+        if(!activeSession||activeSession.answered)return;
+        const q=activeSession.quizQuestions[activeSession.quizIdx],i=Number(target.dataset.idx);
+        const tones=q.kind==='tones',answer=tones?q.item.tones:q.item.parts;
+        if(action==='token-check'){
+          grade(answer.length===q.slots.length&&answer.every((a,k)=>a===q.slots[k]));break;
+        }
+        if(action==='remove-token')q.slots.splice(i,1);
+        else if(q.slots.length<answer.length)q.slots.push(tones?i+1:q.pool[i]);
+        render();break;
+      }
+      case 'retry-story':activeSession.answers={};render();break;
+
+
+
+      case 'go-tab':
+        A.playSfx('tap');
+        stopStoryPlayback();
+        activeTab = target.dataset.tab;
+        activeSession = null;top();
+        render();
+        break;
+
+      case 'select-tier': {
+        const tierId = target.dataset.tier;
+        A.playSfx('tap');
+        S.setActiveTier(tierId);
+        // Auto-open first chapter of newly chosen tier if none open inside it
+        const chs = C.CHAPTERS.filter((c) => c.tierId === tierId);
+        if (chs.length && !chs.some((c) => openChapters.has(c.id))) {
+          openChapters.add(chs[0].id);
+        }
+        renderLearnTab();
+        break;
+      }
+
+      case 'toggle-chapter': {
+        const cid = target.dataset.chapter;
+        A.playSfx('tap');
+        if (openChapters.has(cid)) openChapters.delete(cid);
+        else openChapters.add(cid);
+        renderLearnTab();
+        break;
+      }
+
+      case 'open-tone-guide': A.playSfx('tap'); openToneGuideModal(); break;
+      case 'open-mouth-trainer': A.playSfx('tap'); openMouthTrainerModal(); break;
+      case 'open-placement': A.playSfx('tap'); openPlacementModal(); break;
+
+      case 'placement-start':
+        A.playSfx('tap');
+        modalState.step = 'test';
+        modalState.qIdx = 0;
+        renderModal();
+        break;
+
+      case 'placement-pick': {
+        if (!modalState || modalState.type !== 'placement') return;
+        const q = C.PLACEMENT_BANK[modalState.qIdx];
+        const picked = Number(target.dataset.idx);
+        if (picked === q.ans) {
+          modalState.bandScores[q.band] = (modalState.bandScores[q.band] || 0) + 1;
+          modalState.totalCorrect += 1;
+          A.playSfx('correct');
+        } else {
+          A.playSfx('wrong');
+        }
+        if (modalState.qIdx < C.PLACEMENT_BANK.length - 1) {
+          modalState.qIdx += 1;
+          renderModal();
+        } else {
+          modalState.recommendedLevel = computePlacementTarget(modalState.bandScores);
+          modalState.step = 'result';
+          A.playSfx('complete');
+          if (FX) FX.fireworks(3);
+          renderModal();
+        }
+        break;
+      }
+
+      case 'placement-jump': {
+        const targetNum = Number(target.dataset.target);
+        if (targetNum >= 1) {
+          S.skipAheadToLevel(targetNum, C.LEVELS);
+          const targetLv = C.getLevel(targetNum);
+          if (targetLv) {
+            openChapters.clear();
+            openChapters.add(targetLv.chapterId);
+          }
+          A.playSfx('complete');
+          showToast(`เริ่มได้ที่เลเวล ${targetNum} โดยไม่เพิ่มคะแนนให้ด่านที่ข้าม`);
+        }
+        closeModal();
+        activeTab = 'learn';
+        activeSession = null;
+        render();
+        break;
+      }
+
+      case 'play-tone': {
+        const toneNum = Number(target.dataset.tone);
+        A.playToneContour(toneNum);
+        setTimeout(() => {if(modalState?.type==='tones')A.speak(target.dataset.zh, { slow: true });}, 540);
+        break;
+      }
+
+      case 'speak':
+        if(storyPlayState.playing){stopStoryPlayback();render();}
+        if(S.getState().settings.quiet)showToast('ปิดโหมดเงียบเพื่อฟังเสียง');
+        A.speak(target.dataset.text);
+        if (activeMouthCtrl && document.getElementById('mouth-animator-mount')) activeMouthCtrl.play(false);
+        break;
+      case 'speak-slow':
+        A.speak(target.dataset.text, { slow: true });
+        if (activeMouthCtrl && document.getElementById('mouth-animator-mount')) activeMouthCtrl.play(true);
+        break;
+
+      case 'toggle-mouth':
+        A.playSfx('tap');
+        if (M) M.destroy();
+        activeMouthCtrl = null;
+        if (modalState && modalState.type === 'detail') {
+          modalState.showMouth = !modalState.showMouth;
+          modalState.mouthSylIdx = 0;
+          renderModal();
+        } else if (activeSession) {
+          activeSession.showMouth = !activeSession.showMouth;
+          activeSession.mouthSylIdx = 0;
+          render();
+        }
+        break;
+
+      case 'test-fireworks':
+        A.playSfx('complete');
+        if (FX) FX.fireworks(3, { force: true });
+        showToast('🎆 ยิงพลุฉลองแล้ว!');
+        break;
+
+      case 'peek-part': {
+        const ch = target.dataset.hanzi;
+        const partIt = C.getByHanzi(ch);
+        A.speak(ch);
+        if (partIt) showToast(`${partIt.hanzi} (${partIt.pinyin}) = ${partIt.meaning}`);
+        break;
+      }
+
+      case 'set-visual-mode': {
+        const mode = target.dataset.mode;
+        A.playSfx('flip');
+        if (modalState && modalState.type === 'detail') { modalState.visualMode = mode; renderModal(); }
+        else if (activeSession) { activeSession.visualMode = mode; render(); }
+        break;
+      }
+
+      case 'toggle-trace':
+        A.playSfx('tap');
+        W.destroy();
+        if (modalState && modalState.type === 'detail') {
+          modalState.showTrace = !modalState.showTrace;
+          modalState.traceCharIdx = 0;
+          renderModal();
+        } else if (activeSession) {
+          activeSession.showTrace = !activeSession.showTrace;
+          activeSession.traceCharIdx = 0;
+          render();
+        }
+        break;
+
+      case 'stroke-pick-char': {
+        const idx = Number(target.dataset.idx);
+        A.playSfx('tap');
+        if (modalState && modalState.type === 'detail') { modalState.traceCharIdx = idx; renderModal(); }
+        else if (activeSession) { activeSession.traceCharIdx = idx; render(); }
+        break;
+      }
+
+      case 'stroke-animate':
+        A.playSfx('tap');
+        W.animate('stroke-writer-status');
+        break;
+
+      case 'stroke-quiz':
+        A.playSfx('tap');
+        W.startQuiz('stroke-writer-status');
+        break;
+
+      // Levels & Lessons
+      case 'start-level': {
+        if (target.dataset.locked === '1') {
+          showToast('เรียนเลเวลก่อนหน้าหรือแตะ “วัดระดับ” เพื่อเลือกจุดเริ่ม');
+          return;
+        }
+        startLevel(Number(target.dataset.level));
+        top();
+        break;
+      }
+
+      case 'exit-session':
+        top();
+        A.playSfx('tap');
+        stopStoryPlayback();
+        W.destroy();
+        if (M) M.destroy();
+        activeMouthCtrl = null;
+        activeSession = null;
+        render();
+        break;
+
+      case 'finish-to-review':
+        A.playSfx('tap');
+        if (M) M.destroy();
+        activeMouthCtrl = null;
+        activeSession = null;
+        activeTab = 'review';
+        render();
+        break;
+
+      case 'teach-prev':
+        if (activeSession && activeSession.teachIdx > 0) {
+          A.playSfx('tap');
+          W.destroy();
+          if (M) M.destroy();
+          activeMouthCtrl = null;
+          activeSession.teachIdx -= 1;S.bookmark(activeSession.level.num,activeSession.teachIdx);top();
+          activeSession.visualMode = 'picto';
+          activeSession.showTrace = false;
+          activeSession.showMouth = false;
+          render();
+          A.speak(activeSession.teachCards[activeSession.teachIdx].hanzi);
+        }
+        break;
+
+      case 'teach-next':
+        if (activeSession) {
+          A.playSfx('flip');
+          W.destroy();
+          if (M) M.destroy();
+          activeMouthCtrl = null;
+          if (activeSession.teachIdx < activeSession.teachCards.length - 1) {
+            activeSession.teachIdx += 1;S.bookmark(activeSession.level.num,activeSession.teachIdx);
+            activeSession.visualMode = 'picto';
+            activeSession.showTrace = false;
+            activeSession.showMouth = false;
+            render();
+            A.speak(activeSession.teachCards[activeSession.teachIdx].hanzi);
+          } else {
+            activeSession.phase = 'quiz';S.bookmark(activeSession.level.num,6);
+            activeSession.quizIdx = 0;
+            activeSession.answered = false;
+            render();
+            const q0 = activeSession.quizQuestions[0];
+            if (q0 && q0.kind === 'listen') playLater(q0.item.hanzi);
+          }
+          top();
+        }
+        break;
+
+      case 'quiz-hint':
+        if (activeSession) {
+          const q = activeSession.quizQuestions[activeSession.quizIdx];
+          if (q) { q.showHint = true; A.playSfx('flip'); render(); }
+        }
+        break;
+
+      case 'quiz-pick': {
+        if (!activeSession || activeSession.answered) return;
+        const q = activeSession.quizQuestions[activeSession.quizIdx];
+        const pickedId = target.dataset.id;
+        grade(pickedId===q.item.id,pickedId,{x:e.clientX,y:e.clientY});
+        break;
+      }
+
+      case 'asm-add': {
+        if (!activeSession || activeSession.answered) return;
+        const q = activeSession.quizQuestions[activeSession.quizIdx];
+        if (q.slots.length < q.item.parts.length && q.slots.filter(v=>v===target.dataset.char).length<q.pool.filter(v=>v===target.dataset.char).length) {
+          q.slots.push(target.dataset.char);
+          A.playSfx('tap');
+          render();
+        }
+        break;
+      }
+
+      case 'asm-remove': {
+        if (!activeSession || activeSession.answered) return;
+        const q = activeSession.quizQuestions[activeSession.quizIdx];
+        const idx = Number(target.dataset.idx);
+        if (q.slots[idx]) { q.slots.splice(idx, 1); A.playSfx('tap'); render(); }
+        break;
+      }
+
+      case 'asm-check': {
+        if (!activeSession || activeSession.answered) return;
+        const q = activeSession.quizQuestions[activeSession.quizIdx];
+        if (q.slots.length < q.item.parts.length) return;
+        const exactOk = q.slots.join('+') === q.item.parts.join('+');
+        const ok=exactOk;
+        grade(ok);
+        break;
+      }
+
+      case 'match-left': {
+        if (!activeSession || activeSession.answered) return;
+        const q = activeSession.quizQuestions[activeSession.quizIdx];
+        q.selectedLeft = target.dataset.id;
+        q.wrongPair = null;
+        const item = C.getItem(q.selectedLeft);
+        if (item) A.speak(item.hanzi);
+        render();
+        break;
+      }
+
+      case 'match-right': {
+        if (!activeSession || activeSession.answered) return;
+        const q = activeSession.quizQuestions[activeSession.quizIdx];
+        if (!q.selectedLeft) { showToast('แตะอักษรจีนฝั่งซ้ายก่อนนะครับ'); return; }
+        const rightId = target.dataset.id;
+        if (q.selectedLeft === rightId) {
+          q.matchedIds.push(rightId);
+          q.selectedLeft = null;
+          q.wrongPair = null;
+          A.playSfx('correct');
+          if (FX) FX.sparkle(e.clientX, e.clientY, { count: 10, speed: 0.65 });
+          if (q.matchedIds.length === q.pairs.length) {
+            grade(q.mistakes===0,null,{x:e.clientX,y:e.clientY});return;
+          }
+        } else {
+          if(!q.missed.includes(q.selectedLeft))q.missed.push(q.selectedLeft);
+          q.mistakes += 1;
+          q.wrongPair = { left: q.selectedLeft, right: rightId };
+          A.playSfx('wrong');
+          setTimeout(() => { if (q.wrongPair && activeSession?.quizQuestions?.[activeSession.quizIdx]===q) { q.wrongPair = null; render(); } }, 420);
+        }
+        render();
+        break;
+      }
+
+      case 'quiz-next': {
+        if (!activeSession||!activeSession.answered) return;
+        A.stop();
+        if (activeSession.quizIdx < activeSession.quizQuestions.length - 1) {
+          activeSession.quizIdx += 1;
+          activeSession.answered = false;
+          activeSession.selectedOptId = null;
+          render();
+          const nextQ = activeSession.quizQuestions[activeSession.quizIdx];
+          if (nextQ && nextQ.kind === 'listen') playLater(nextQ.item.hanzi);
+        } else {
+          activeSession.phase = 'done';
+          A.playSfx('complete');
+          if (FX && pct(activeSession.correctCount, activeSession.totalScored) >= 80) {
+            FX.fireworks(4);
+          }
+          render();
+        }
+        top();
+        break;
+      }
+
+      // Stories
+      case 'start-story': top();startStory(target.dataset.story); break;
+      case 'story-play-all': playFullStorySequential(); break;
+      case 'story-stop-audio': stopStoryPlayback(); render(); break;
+      case 'story-toggle-py':
+        if (activeSession && activeSession.mode === 'story') { activeSession.showPinyin = !activeSession.showPinyin; render(); }
+        break;
+      case 'story-toggle-th':
+        if (activeSession && activeSession.mode === 'story') { activeSession.showThai = !activeSession.showThai; render(); }
+        break;
+      case 'story-answer': {
+        if (!activeSession || activeSession.mode !== 'story') return;
+        const qi = Number(target.dataset.qi);
+        const oi = Number(target.dataset.oi);
+        activeSession.answers[qi] = oi;
+        const q = activeSession.story.questions[qi];
+        A.playSfx(oi === q.answerIdx ? 'correct' : 'wrong');
+        render();
+        break;
+      }
+      case 'story-complete':
+        if (activeSession && activeSession.mode === 'story') {
+          if(!activeSession.story.questions.every((q,i)=>activeSession.answers[i]===q.answerIdx))return;
+          S.completeStory(activeSession.story.id, 30);
+          activeSession.completed = true;
+          A.playSfx('complete');
+          if (FX) FX.fireworks(4);
+          showToast('อ่านจบนิทานแล้ว! +30 XP 🎉');
+          render();
+        }
+        break;
+
+      // SRS
+      case 'start-srs-flash': A.playSfx('tap'); startSrsFlash(target.dataset.mode || 'hanzi'); break;
+      case 'start-srs-quick-core': {
+        A.playSfx('tap');
+        const coreIds = ['人', '口', '火', '山', '木', '日', '月', '水'].map((h) => `w_${h}`).filter((id) => C.getItem(id));
+        startSrsFlash('hanzi', coreIds);
+        break;
+      }
+      case 'start-srs-quiz': A.playSfx('tap'); startSrsQuiz(); break;
+      case 'srs-reveal':
+        if (activeSession && activeSession.mode === 'srs-flash') {
+          activeSession.revealed = true;
+          A.playSfx('flip');
+          const cur = C.getItem(activeSession.queue[0]);
+          if (cur) A.speak(cur.hanzi);
+          render();
+        }
+        break;
+      case 'srs-rate': {
+        if (!activeSession || activeSession.mode !== 'srs-flash') return;
+        const qVal = Number(target.dataset.q);
+        const curId = activeSession.queue.shift();
+        S.reviewCard(curId, qVal);
+        activeSession.doneCount += 1;
+        if (qVal <= 1) { A.playSfx('wrong'); }
+        else {
+          A.playSfx('correct');
+          if (qVal >= 3 && FX) FX.sparkle(e.clientX, e.clientY, { count: 16 });
+        }
+        W.destroy();
+        if (M) M.destroy();
+        activeMouthCtrl = null;
+        top();activeSession.revealed = false;
+        activeSession.visualMode = 'picto';
+        activeSession.showTrace = false;
+        activeSession.showMouth = false;
+        if (!activeSession.queue.length) {
+          A.playSfx('complete');
+          if (FX) FX.fireworks(3);
+        }
+        render();
+        if (activeSession.queue.length && activeSession.promptMode === 'audio') {
+          const nxt = C.getItem(activeSession.queue[0]);
+          if (nxt) playLater(nxt.hanzi);
+        }
+        break;
+      }
+
+      // Lab
+      case 'lab-add-slot':
+        if (labSlots.length < 3) {
+          labSlots.push(target.dataset.hanzi);
+          labResult = null;
+          A.playSfx('tap');
+          A.speak(target.dataset.hanzi);
+          renderLabTab();
+        } else showToast('ใส่ได้สูงสุด 3 ชิ้น แตะช่องด้านบนเพื่อเอาออกครับ');
+        break;
+      case 'lab-remove-slot': {
+        const idx = Number(target.dataset.idx);
+        if (labSlots[idx]) { labSlots.splice(idx, 1); labResult = null; A.playSfx('tap'); renderLabTab(); }
+        break;
+      }
+      case 'lab-clear': labSlots = []; labResult = null; A.playSfx('tap'); renderLabTab(); break;
+      case 'lab-toggle-all': labShowAllTiles = !labShowAllTiles; A.playSfx('tap'); renderLabTab(); break;
+      case 'lab-combine': {
+        if (labSlots.length < 2) return;
+        const found = C.findLabRecipe(labSlots);
+        if (found) {
+          const isNew = S.recordLabDiscovery(found.id);
+          labResult = { found: true, item: found, isNew };
+          A.playSfx('combine');
+          if (FX) {
+            if (isNew) FX.fireworks(3);
+            else FX.sparkle(e.clientX, e.clientY, { count: 22 });
+          }
+          playLater(found.hanzi);
+          updateHUD();
+        } else {
+          labResult = { found: false };
+          A.playSfx('wrong');
+        }
+        renderLabTab();
+        break;
+      }
+      case 'lab-hint': {
+        const st = S.getState();
+        const learnedIds = S.getLearnedItems(C.ITEMS.map((i) => i.id));
+        const avail = new Set(C.LAB_TILES.filter((t) => labShowAllTiles || st.settings.unlockAll || learnedIds.includes(t.id) || t.levelNum <= C.firstStep[4]).map((t) => t.hanzi));
+        const cands = C.LAB_RECIPES.filter((r) => !st.discoveredLab.includes(r.id) && r.parts.every((p) => avail.has(p)));
+        const pick = cands.length ? cands[Math.floor(Math.random() * cands.length)] : C.LAB_RECIPES[0];
+        if (pick) showToast(`💡 คำใบ้: ลองผสม "${pick.parts.join(' + ')}" เพื่อสร้าง "${pick.meaning.split('/')[0].trim()}"`);
+        break;
+      }
+
+      // Library & Modals
+      case 'lib-filter': A.playSfx('tap'); libFilter = target.dataset.filter; libLimit = 90; renderLibraryTab(); break;
+      case 'lib-load-more': {
+        libLimit += 90;
+        const c = document.getElementById('lib-results-container');
+        const activeCol = libMode === 'explore' && activeExploreColId ? (C.EXPLORE_COLLECTIONS || []).find((x) => x.id === activeExploreColId) : null;
+        if (c) c.innerHTML = renderLibraryCardsHTML(activeCol ? activeCol.items : null);
+        break;
+      }
+      case 'open-detail': A.playSfx('tap'); openDetailModal(target.dataset.id); break;
+      case 'close-modal': A.playSfx('tap'); closeModal(); break;
+      case 'close-modal-backdrop': if (e.target === target) closeModal(); break;
+      case 'add-to-srs': {
+        const id = target.dataset.id;
+        const already = Boolean(S.getState().srs[id]);
+        S.ensureCard(id, true);
+        if (!already && FX) FX.sparkle(e.clientX, e.clientY, { count: 18 });
+        closeModal();
+        if(activeSession){showToast('อยู่ในคิวทบทวนแล้ว');updateHUD();return;}
+        if (already) startSrsFlash('hanzi', [id]);
+        else { showToast('เพิ่มเข้าคิวทบทวนแล้ว'); render(); }
+        break;
+      }
+
+      // Settings & Sync
+      case 'test-voice': A.speak('你好！欢迎来到字乐，我们一起学中文吧！'); break;
+      case 'toggle-setting': {
+        const key = target.dataset.key;
+        S.updateSettings({ [key]: !S.getState().settings[key] });uiPrefs();
+        A.playSfx('tap');
+        renderStatsTab();
+        break;
+      }
+      case 'pwa-install':
+        if (deferredInstallPrompt) {
+          deferredInstallPrompt.prompt();
+          deferredInstallPrompt.userChoice.finally(() => { deferredInstallPrompt = null; renderStatsTab(); });
+        }
+        break;
+      case 'copy-transfer-code': {
+        const code = S.exportTransferCode();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(code).then(() => showToast('คัดลอกรหัสย้ายเครื่องแล้ว! ส่งไปวางในอีกเครื่องได้เลย')).catch(() => window.prompt('คัดลอกรหัสย้ายเครื่องนี้:', code));
+        } else {
+          window.prompt('คัดลอกรหัสย้ายเครื่องนี้:', code);
+        }
+        break;
+      }
+      case 'paste-transfer-code': {
+        const code = window.prompt('วางรหัส ZILE2 หรือ ZILE3 จากเครื่องเดิม');
+        if (!code) return;
+        try {
+          if(!confirm('แทนที่ความคืบหน้าบนเครื่องนี้ด้วยข้อมูลจากรหัสนี้หรือไม่'))return;
+          S.importTransferCode(code);openChapters.clear();chapterInit=false;
+          showToast('นำเข้าข้อมูลจากรหัสย้ายเครื่องสำเร็จ!');
+          render();
+        } catch (err) {
+          showToast('รหัสย้ายเครื่องไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง');
+        }
+        break;
+      }
+      case 'export-backup': {
+        const blob = new Blob([S.exportJSON()], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `zile-chinese-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('บันทึกไฟล์สำรองข้อมูลแล้ว!');
+        break;
+      }
+      case 'import-backup': {
+        const inp = document.getElementById('import-file-input');
+        if (inp) inp.click();
+        break;
+      }
+      case 'reset-all':
+        if (window.confirm('ต้องการลบความคืบหน้าและสถิติทั้งหมดใช่ไหมครับ?')) {
+          try{S.resetAll();}catch(e){showToast('บันทึกไม่ได้ ข้อมูลเดิมยังอยู่');break;}
+          labSlots = [];
+          labResult = null;
+          openChapters.clear();
+          showToast('รีเซ็ตข้อมูลเรียบร้อยแล้ว');
+          render();
+        }
+        break;
+      default:
+        break;
+    }
+  });
+
+  document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el && el.dataset && el.dataset.action === 'overlay-slider') {
+      const val = Number(el.value);
+      S.updateSettings({ overlayOpacity: val });
+      if (modalState && modalState.type === 'detail') modalState.opacity = val;
+      if (activeSession) activeSession.opacity = val;
+      const card = el.closest('.study-card');
+      const artLayer = card && card.querySelector('.picto-art-layer');
+      if (artLayer) artLayer.style.opacity = String(val / 100);
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modalState) closeModal();
+  });
+
+  document.addEventListener('submit',e=>{
+    if(e.target.id!=='recall-form')return;
+    e.preventDefault();
+    const q=activeSession.quizQuestions[activeSession.quizIdx];
+    q.text=document.getElementById('recall-entry').value.trim();
+    if(!q.text)return showToast('ลองพิมพ์คำตอบ หรือเลือกดูเฉลย');
+    grade(Q.checkPinyin(q.item,q.text));
+  });
+  document.addEventListener('change',e=>{
+    if(e.target.id==='daily-goal'){S.updateSettings({goal:Number(e.target.value)});renderLearnTab();}
+    if(e.target.id==='theme-mode'){S.updateSettings({theme:e.target.value});uiPrefs();}
+  });
+  function refreshDue(){
+    if(document.hidden||activeSession||modalState)return;
+    updateHUD();
+    if(['learn','review'].includes(activeTab)&&!mainEl.contains(document.activeElement))render();
+  }
+  document.addEventListener('visibilitychange',refreshDue);
+  setInterval(refreshDue,60000);
+  render();
+})();
