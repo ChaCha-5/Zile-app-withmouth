@@ -15,7 +15,7 @@ const g={
  localStorage:{getItem:k=>data[k],setItem:(k,v)=>{data[k]=v}}
 };
 g.window=g;vm.createContext(g);
-const file=process.argv[2]||'../../Zile-Chinese-3.0.html';
+const file=process.argv[2]||'../../Zile-Chinese-3.0.1.html';
 const html=fs.readFileSync(path.resolve(__dirname,file),'utf8');
 Object.assign(g,{Blob,URL});
 for(const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)){
@@ -44,5 +44,38 @@ for(const tab of ['learn','review','library','stats','lab']){click('nav',{tab});
 click('nav',{tab:'review'});click('focus-skill',{kind:'context'});record('context');
 click('forgot');record('feedback');click('exit-session');record('resume');
 S.importJSON(S.exportJSON());click('resume-practice');assert(screen().includes('2/6'));
-if(process.argv[3])fs.writeFileSync(process.argv[3],JSON.stringify(screens));
 console.log('Portable script startup, embedded art, markup and saved quiz restoration OK');
+// Exercise the exact distributed scripts without accessing the session closure.
+S.resetAll();click('quiet');click('nav',{tab:'review'});click('focus-skill',{kind:'context'});
+const expected=[];
+const card=()=>screen().split('<div class="quiz-card">')[1];
+const enter=value=>{
+ element('recall-entry').value=value;
+ listeners.submit({target:{id:'recall-form'},preventDefault:noop});
+ click('quiz-next');
+};
+const list=S.getState().practice.list;
+assert.equal(list.length,6);
+for(const [i,q] of list.entries()){
+ const item=C.getItem(q.values[0]);
+ assert.equal(q.kind,'context');
+ if(i===1||i===4){expected.push([card(),item]);enter('xxx');}
+ else enter(item.hanzi);
+ if(i===2){click('exit-session');S.importJSON(S.exportJSON());click('resume-practice');}
+}
+assert(screen().includes('missed-only'));record('two-wrong');
+const xp=S.getState().xp;
+click('missed-only');record('retry');
+assert.equal(S.getState().practice.list.length,2);
+for(const [i,[markup,item]] of expected.entries()){
+ assert.equal(S.getState().practice.list[i].values[0],item.id);
+ assert.equal(card(),markup,'Retry card did not match '+item.hanzi);
+ enter(i?'xxx':item.hanzi);
+}
+click('missed-only');assert.equal(S.getState().practice.list.length,1);
+assert.equal(card(),expected[1][0]);enter(expected[1][1].hanzi);
+assert(!screen().includes('missed-only'));assert.equal(S.getState().xp,xp);
+record('corrected');click('exit-session');click('nav',{tab:'stats'});
+assert(screen().includes('v3.0.1'));
+console.log('Packaged HTML: wrong #2 and #5 -> same cards in order -> only #5 -> cleared, XP unchanged');
+if(process.argv[3])fs.writeFileSync(process.argv[3],JSON.stringify(screens));

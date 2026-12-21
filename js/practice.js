@@ -1,4 +1,4 @@
-// ZìLè 3.0 Practice Engine — Zero-Spoiler Visual Quizzes + Adaptive Level-Scaled Review & 500-Level Drills
+// ZìLè 3.0.1 Practice Engine — Zero-Spoiler Visual Quizzes + Adaptive Level-Scaled Review & 500-Level Drills
 (function (g) {
   'use strict';
 
@@ -141,42 +141,28 @@
     return {kind,item,options:shuffle([item,...list])};
   }
 
+  function board(kind,left,right,missed=[],matchedIds=[]){
+    const visual=kind==='visual_match';
+    return {
+      kind, pairs:left, matchedIds:[...matchedIds], missed:[...missed],
+      left:left.map(item=>visual?{id:item.id,item}:{id:item.id,label:item.hanzi}),
+      right:right.map(item=>visual?{id:item.id,item,label:item.hanzi}:{id:item.id,label:item.meaning}),
+      selectedLeft:null, wrongPair:null, mistakes:missed.length
+    };
+  }
   function match(pool) {
-    const pairs = distinct(pool, 4);
-    return {
-      kind: 'match',
-      pairs,
-      left: shuffle(pairs.map((i) => ({ id: i.id, label: i.hanzi }))),
-      right: shuffle(pairs.map((i) => ({ id: i.id, label: i.meaning }))),
-      matchedIds: [],
-      missed: [],
-      selectedLeft: null,
-      wrongPair: null,
-      mistakes: 0
-    };
+    const pairs=distinct(pool,4);
+    return board('match',shuffle(pairs),shuffle(pairs));
   }
-
   function visualMatch(pool) {
-    const src = shuffle(pool || []);
-    const pairs = distinct(src, 4, [], true);
-    if (pairs.length < 4) return match(pool);
-    return {
-      kind: 'visual_match',
-      pairs,
-      left: shuffle(pairs.map((i) => ({ id: i.id, item: i }))),
-      right: shuffle(pairs.map((i) => ({ id: i.id, label: i.hanzi, item: i }))),
-      matchedIds: [],
-      missed: [],
-      selectedLeft: null,
-      wrongPair: null,
-      mistakes: 0
-    };
+    const pairs=distinct(shuffle(pool||[]),4,[],true);
+    if(pairs.length<4)return match(pool);
+    return board('visual_match',shuffle(pairs),shuffle(pairs));
   }
-
-  function sentence(scene) {
-    const parts = scene.parts;
-    const mixed = shuffle(parts);
-    if (mixed.join('') === parts.join('')) mixed.push(mixed.shift());
+  function sentence(scene,order) {
+    const parts=scene.parts;
+    const mixed=order?order.slice():shuffle(parts);
+    if(!order && mixed.join('')===parts.join(''))mixed.push(mixed.shift());
     return {
       kind: 'sentence',
       scene,
@@ -184,6 +170,46 @@
       pool: mixed,
       item: { hanzi: parts.join(''), pinyin: scene.pinyin, meaning: scene.th, parts }
     };
+  }
+
+  // Persist identifiers and presentation order only. Never persist typed answers,
+  // markup or translated strings. A retry must not call the adaptive generator.
+  const idsOf=rows=>rows.map(row=>row.id);
+  function snapshot(q){
+    const view={failed:!!q.failed,origin:q.origin||0,hint:!!q.showHint};
+    if(q.options)view.options=idsOf(q.options);
+    if(q.pool)view.pool=q.pool.slice();
+    if(q.pairs)Object.assign(view,{left:idsOf(q.left),missed:q.missed.slice(),matched:q.matchedIds.slice()});
+    if(q.kind==='cloze'||q.kind==='context')view.variant=examples.get(q.item.id).indexOf(q.item.example);
+    return {kind:q.kind,ids:q.pairs?idsOf(q.right):q.scene?[]:[q.item.id],view};
+  }
+  function restore({kind,ids,view:v},scene){
+    const items=list=>list.map(id=>C.getItem(id));
+    let q;
+    if(kind==='sentence') q=sentence(scene,v.pool);
+    else if(v.left) q=board(kind,items(v.left),items(ids),v.missed,v.matched);
+    else{
+      let item=C.getItem(ids[0]);
+      if(v.variant!==undefined)item={...item,example:examples.get(item.id)[v.variant]};
+      q={kind,item};
+      if(v.options)q.options=items(v.options).map(x=>x.id===item.id?item:x);
+      if(v.pool)q.pool=v.pool.slice();
+      if(kind==='tones'||kind==='assembly')q.slots=[];
+    }
+    if(v.origin)q.origin=v.origin;
+    if(v.hint)q.showHint=true;
+    if(v.failed)q.failed=true;
+    return q;
+  }
+  function retry(q,index){
+    const d=snapshot(q),v=d.view;
+    v.origin=q.origin||index+1;
+    v.failed=false;v.hint=false;
+    if(v.left){
+      v.left=v.left.filter(id=>v.missed.includes(id));
+      v.missed=[];v.matched=[];
+    }
+    return restore(d,q.scene);
   }
 
   function recentRates(){
@@ -291,14 +317,15 @@
   function buildVisualDeck(sourceItems,count=6){
     const pool=unique(sourceItems||strongVisualPool()).filter(i=>V.isStrongPictureItem(i));
     const tail=pool.slice(count-1);
-    const board=tail.length>=4 ? visualMatch(tail) : null;
+    const candidate=tail.length>=4 ? visualMatch(tail) : null;
+    const board=candidate?.pairs.length===4?candidate:null;
     const qs=mix(shuffle(pool.slice(0,board?count-1:count)),'visual');
     if(board) qs.push(board);
     return qs;
   }
 
   g.ZilePractice = {
-    build, recentRates, allowed,
+    build, recentRates, allowed, snapshot, restore, retry,
     buildReviewSession,
     buildVisualDeck,
     question,

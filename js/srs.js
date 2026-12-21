@@ -1,4 +1,4 @@
-// ZìLè 3.0 · spaced retrieval, practice history and migration
+// ZìLè 3.0.1 · spaced retrieval, practice history and migration
 (function(g) {
   'use strict';
   const C = g.ZileCurriculum, KEY = 'zile_chinese_state_v3', DAY = 86400000;
@@ -39,6 +39,39 @@
     return card;
   }
 
+  // Only accept display data that points back into the local curriculum.
+  function presentation(v,kind,values,scene){
+    if(v===undefined)return {}; // legacy 3.0 bookmark
+    const view={failed:v.failed===true,origin:integer(v.origin||0,24),hint:v.hint===true};
+    const item=C.getItem(values[0]);
+    if(kind.includes('match')){
+      view.left=ids(v.left,new Set(values));
+      assert(view.left.length>0);
+      const targets=new Set(view.left);
+      view.missed=ids(v.missed,targets);
+      view.matched=ids(v.matched,targets);
+    }else if(kind==='assembly'||kind==='sentence'){
+      const parts=scene&&kind==='sentence'?scene.parts:item.parts;
+      assert(parts && Array.isArray(v.pool) && v.pool.length<=24);
+      const rest=v.pool.slice();
+      for(const part of parts){
+        const i=rest.indexOf(part);assert(i!==-1);rest.splice(i,1);
+      }
+      if(kind==='sentence')assert(!rest.length);
+      else assert(rest.every(x=>typeof x==='string'&&Array.from(x).length===1&&C.getByHanzi(x)));
+      view.pool=v.pool.slice();
+    }else if(kind!=='tones'&&kind!=='context'&&kind!=='recall'){
+      view.options=ids(v.options,validIds);
+      assert(view.options.length===4 && view.options.includes(item.id));
+    }
+    if(kind==='context'||kind==='cloze'){
+      const count=Number(!!item.example?.zh.includes(item.hanzi))+
+        g.ZileContexts.filter(([h,zh])=>h===item.hanzi&&zh.includes(h)).length;
+      view.variant=integer(v.variant,count-1);
+    }
+    return {view};
+  }
+
   function decode(p) {
     map(p);
     assert([2, 3].includes(p.version) && Array.isArray(p.completedLevels));
@@ -58,12 +91,12 @@
       const a=p.practice;
       assert(Array.isArray(a.list) && a.list.length > 0 && a.list.length <= 24);
       assert(['auto','weak','stars','due','hsk1','hsk2','hsk3','hsk4'].includes(a.scope));
-      const list=a.list.map(({kind,values,n})=>{
+      const list=a.list.map(({kind,values,n,view})=>{
         assert(skills.includes(kind));
-        if(kind==='sentence'){ assert(C.getLevel(level(n)).scene); return {kind,n}; }
+        if(kind==='sentence'){ assert(C.getLevel(level(n)).scene); return {kind,n,...presentation(view,kind,[],C.getLevel(n).scene)}; }
         const clean=ids(values,validIds);
         assert(clean.length=== (kind.includes('match') ? 4 : 1));
-        return {kind,values:clean};
+        return {kind,values:clean,...presentation(view,kind,clean)};
       });
       const index=integer(a.index,list.length-1);
       x.practice={list,index,scope:a.scope,ok:integer(a.ok,index),missed:ids(a.missed,validIds),helped:integer(a.helped||0,index)};
@@ -141,7 +174,7 @@
           if (kind === 'sentence') assert(lv.scene && values.length === 0);
           else if (kind === 'match' || kind === 'visual_match') assert(values.length === 4);
           else assert(values.length === 1);
-          return { kind, ids: values };
+          return {kind,ids:values,...presentation(entry.view,kind,values,lv.scene)};
         });
         x.resume.progress = { index, successes, list, earned: successes * 3, missed: ids(a.missed, pool) };
       }

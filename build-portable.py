@@ -37,4 +37,4 @@ def script(m):
     return '<script>\n'+js+'\n</script>'
 html=re.sub('<script src="([^"]+)"></script>',script,html)
 assert not re.search(r'<(?:script|link) [^>]*(?:src|href)="\./',html)
-(root.parent/'Zile-Chinese-3.0.html').write_text(html,encoding='utf-8')
+(root.parent/'Zile-Chinese-3.0.1.html').write_text(html,encoding='utf-8')

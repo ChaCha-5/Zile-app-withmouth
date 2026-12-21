@@ -1,6 +1,6 @@
 // Keep each installation atomic and scoped to its own path.
 const PREFIX='zile-chinese:'+self.registration.scope+':';
-const CACHE_NAME=PREFIX+'3.0.0';
+const CACHE_NAME=PREFIX+'3.0.1';
 const CORE_ASSETS=[
   "./index.html",
   "./manifest.json",

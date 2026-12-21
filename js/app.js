@@ -61,7 +61,7 @@
   window.addEventListener('appinstalled', () => {
     deferredInstallPrompt = null;
     if (FX) FX.fireworks(4);
-    showToast('ติดตั้ง ZìLè v3.0 ลงเครื่องสำเร็จแล้ว! 🎆');
+    showToast('ติดตั้ง ZìLè v3.0.1 ลงเครื่องสำเร็จแล้ว! 🎆');
     if (activeTab === 'stats' && !activeSession && !modalState) renderStatsTab();
   });
 
@@ -253,18 +253,19 @@
   }
   function saveRound(s){
     const index=s.quizIdx+Number(s.answered);
-    if(s.isExplorePractice || s.level) return;
+    if(s.isExplorePractice || s.level || s.keepPractice) return;
     if(index===s.quizQuestions.length){S.savePractice(null);return;}
     S.savePractice({scope:s.scope||'auto',index,ok:s.correctCount,missed:[...new Set(s.missed)],helped:s.helped,
-      list:s.quizQuestions.map(q=>q.scene?{kind:q.kind,n:sceneNumber(q)}:
-        {kind:q.kind,values:q.pairs?q.pairs.map(i=>i.id):[q.item.id]})});
+      list:s.quizQuestions.map(q=>{
+        const {kind,ids,view}=Q.snapshot(q);
+        return q.scene?{kind,n:sceneNumber(q),view}:{kind,values:ids,view};
+      })});
   }
   function resumePractice(){
     const p=S.getState().practice;
     if(!p) return;
     const pool=p.list.flatMap(q=>q.values||[]).map(C.getItem);
-    const qs=p.list.map(d=>d.n?Q.sentence(C.getLevel(d.n).scene):
-      restoreQuestion({kind:d.kind,ids:d.values},{items:pool}));
+    const qs=restoreSet(p.list,{items:pool},p.index,p.ok,p.missed);
     if(p.scope.startsWith('hsk')||p.scope==='auto') reviewScope=p.scope;
     beginQuiz(qs,null,{scope:p.scope,quizIdx:p.index,missed:p.missed.slice(),correctCount:p.ok,helped:p.helped});
   }
@@ -715,6 +716,25 @@
   }
   let playToken=0;
   function top(){window.scrollTo(0,0);}
+  function restoreSet(list,lv,index,ok,missed){
+    const qs=list.map(d=>{
+      const desc={...d,ids:d.ids||d.values||[]};
+      const scene=d.n?C.getLevel(d.n).scene:lv.scene;
+      if(d.view)return Q.restore(desc,scene);
+      // 3.0 only stored the kind and targets. Recover failures from the
+      // completed prefix, never from the learner's long-term weak-word list.
+      const q=restoreQuestion(desc,{...lv,scene});
+      if(q.pairs)q.missed=desc.ids.filter(id=>missed.includes(id));
+      q.failed=q.pairs?!!q.missed.length:missed.includes(q.item.id);
+      return q;
+    });
+    const done=qs.slice(0,index);
+    if(index-ok>done.filter(q=>q.failed).length){
+      const sentence=done.find(q=>q.scene);
+      if(sentence)sentence.failed=true;
+    }
+    return qs;
+  }
   function restoreQuestion(desc,lv){
     if(desc.kind==='sentence')return Q.sentence(lv.scene);
     if(desc.kind==='match')return Q.match(desc.ids.map(id=>C.getItem(id)));
@@ -723,8 +743,8 @@
   }
   function quizProgress(sess){
     return {
-      index:sess.quizIdx+1,
-      list:sess.quizQuestions.map(q=>({kind:q.kind,ids:q.pairs?q.pairs.map(i=>i.id):q.item.id?[q.item.id]:[]})),
+      index:sess.quizIdx+Number(sess.answered),
+      list:sess.quizQuestions.map(Q.snapshot),
       successes:sess.correctCount, missed:sess.missed.slice(), earned:sess.correctCount*3
     };
   }
@@ -743,10 +763,11 @@
       S.setActiveTier(level.tierId);openChapters.add(level.chapterId);
       if(resume?.n===level.num&&resume.progress){
         const r=resume.progress;
-        questions=r.list.map(d=>restoreQuestion(d,level));
+        questions=restoreSet(r.list,level,r.index,r.successes,r.missed);
         Object.assign(activeSession,{quizQuestions:questions,quizIdx:r.index,correctCount:r.successes,missed:r.missed.slice(),xpStart:S.getState().xp-r.earned});
-      }else S.bookmark(level.num,teach?idx:6);
+      }else S.bookmark(level.num,teach?idx:6,teach?undefined:quizProgress(activeSession));
     }
+    activeSession.sentenceMiss=questions.some(q=>q.scene&&q.failed);
     if(!level)saveRound(activeSession);
     render();top();
     if(teach)playLater(activeSession.teachCards[idx].hanzi);
@@ -757,6 +778,18 @@
     if(!level||!S.isLevelUnlocked(n))return showToast('ผ่านเลเวลก่อนหน้า หรือเลือกจุดเริ่มจากเมนูวัดระดับ');
     activeTab='learn';
     beginQuiz(Q.build(level),level);
+  }
+  function retryButton(s){
+    const count=s.quizQuestions.filter(q=>q.failed).length;
+    return count?`<button class="btn btn-jade" data-action="missed-only">ทวนเฉพาะ ${count} ข้อที่ผิด</button>`:'';
+  }
+  function retryFailed(){
+    const s=activeSession;
+    if(s?.phase!=='done')return;
+    const qs=s.quizQuestions.flatMap((q,index)=>q.failed?[Q.retry(q,index)]:[]);
+    // A lesson correction must not displace a separate review already in progress.
+    const keepPractice=s.keepPractice||!!(s.level&&S.getState().practice);
+    if(qs.length)beginQuiz(qs,null,{scope:s.scope||'auto',isExplorePractice:s.isExplorePractice,keepPractice});
   }
   function finishHTML(sess){
     const acc=pct(sess.correctCount,sess.totalScored),lv=sess.level,passed=acc>=80;
@@ -771,7 +804,7 @@
       ${sess.sentenceMiss?`<div class="story-box">${esc(lv.scene.parts.join(''))}<br>${esc(lv.scene.tip)}</div>`:''}
       <p>${passed?(missed.length?'บันทึกคำที่พลาดไว้ในหน้าทบทวนแล้ว':'ฝึกครบแล้ว พักที่นี่ได้เลย'):'ผ่านที่ 80% · กลับมาฝึกเมื่อพร้อมได้เสมอ'}</p>
       <div class="stack">
-        ${missed.length?`<button class="btn btn-soft" data-action="missed-only">ฝึกซ้ำเฉพาะ ${missed.length} คำที่พลาด</button>`:''}
+        ${retryButton(sess)}
         ${next?`<button class="btn btn-primary" data-action="start-level" data-level="${next.num}">เลเวล ${next.num} · ${kinds[next.kind]}</button>`:''}
         ${passed?'':`<button class="btn btn-primary" data-action="start-level" data-level="${lv.num}">ลองอีกครั้ง</button>`}
         <button class="btn text-only" data-action="exit-session">กลับหน้าเรียน</button>
@@ -784,6 +817,7 @@
     const q=sess.quizQuestions[sess.quizIdx];
     const prevToday=S.today().total;
     const goal=S.getState().settings.goal;
+    q.failed=!ok;
     sess.answered=true;sess.isCorrect=ok;sess.selectedOptId=id;
     if(ok)sess.correctCount++;
     const results=(q.kind==='match'||q.kind==='visual_match')?q.pairs.map(it=>({id:it.id,ok:!q.missed.includes(it.id)})):[{id:q.item.id,ok}];
@@ -793,9 +827,10 @@
     S.transaction(()=>{
       if(!sess.isExplorePractice){
         if(q.showHint)sess.helped++;
-        S.grade(q.kind,results,Boolean(q.showHint),sceneNumber(q));
+        // An exact replay is a correction, not independent evidence of recall.
+        if(!q.origin)S.grade(q.kind,results,Boolean(q.showHint),sceneNumber(q));
         if(!sess.level) saveRound(sess);
-      }else if(ok){
+      }else if(ok&&!q.origin){
         S.addXP(2);
       }
       if(sess.level){
@@ -817,12 +852,16 @@
     render();
     mainEl.querySelector('[data-action="quiz-next"]')?.scrollIntoView({block:'nearest'});
   }
+  function saveCurrentQuiz(s){
+    if(s.level)S.bookmark(s.level.num,6,quizProgress(s));
+    else saveRound(s);
+  }
   function skipAudio(){
     const sess=activeSession;if(!sess||sess.answered)return;
     if(sess.mode==='srs-flash'&&sess.promptMode==='audio'){sess.promptMode='hanzi';render();return;}
     const q=sess.quizQuestions?.[sess.quizIdx];
     if(sess.phase==='quiz'&&q?.kind==='listen'){
-      sess.quizQuestions[sess.quizIdx]=Q.question('meaning',q.item,sess.level?.items||C.ITEMS);A.stop();render();
+      q.kind='meaning';saveCurrentQuiz(sess);A.stop();render();
     }
   }
   document.addEventListener('zile-audio-error',()=>{
@@ -1182,7 +1221,7 @@
         <div class="stage-header">
           <button class="icon-btn-sm" aria-label="พักและกลับ" data-action="exit-session" title="ออก">✕</button>
           <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
-          <span class="stage-step-label">${sess.level?`เลเวล ${sess.level.num} · `:''}ข้อ ${sess.quizIdx + 1}/${total}</span>
+          <span class="stage-step-label">${sess.level?`เลเวล ${sess.level.num} · `:''}${q.origin?`ข้อเดิมที่ ${q.origin} · ทวน `:'ข้อ '}${sess.quizIdx + 1}/${total}</span>
         </div>
         <div class="quiz-card">${bodyHTML}${feedbackHTML}</div>
       </div>
@@ -1401,21 +1440,22 @@
     const s=activeSession, mistakes=[...new Set(s.missed)], next=getNextRecommendedLevel();
     const due=S.getDueItems(S.getActivePoolIds(reviewScopeNow())).length;
 
-    const levelButton=next?`<button class="btn ${due||mistakes.length?'btn-soft':'btn-primary'}" data-action="start-level" data-level="${next.num}">${icons('learn')} เรียนต่อเลเวล ${next.num}</button>`:'';
+    const failed=mistakes.length>0||s.sentenceMiss;
+    const levelButton=next?`<button class="btn ${due||failed?'btn-soft':'btn-primary'}" data-action="start-level" data-level="${next.num}">${icons('learn')} เรียนต่อเลเวล ${next.num}</button>`:'';
     mainEl.innerHTML=`<div class="lesson-stage"><section class="card celebration-box">
-      <div class="seal-done">${icons(mistakes.length?'review':'check')}</div>
+      <div class="seal-done">${icons(failed?'review':'check')}</div>
       <h2>ตอบถูก ${s.correctCount} จาก ${s.totalScored} ข้อ</h2>
       ${s.helped?`<p>ใช้คำใบ้ ${s.helped} ข้อ</p>`: ''}
       ${mistakes.length?`<div class="recap"><h3>ทวนสิ่งที่พลาด</h3>${mistakes.map(id=>{
         const i=C.getItem(id);
         return `<button data-action="open-detail" data-id="${id}"><b lang="zh-Hans">${esc(i.hanzi)}</b><span>${esc(i.pinyin)}<small>${esc(i.meaning)}</small></span>${icons('card')}</button>`;
       }).join('')}</div>`:''}
-      ${s.sentenceMiss?`<div class="explain">${esc(s.quizQuestions.find(q=>q.scene).scene.tip)}</div>`:''}
-      <p>${s.isExplorePractice?'ชุดสำรวจไม่เพิ่มคำเข้าคิวอัตโนมัติ':mistakes.length?'นัดคำที่พลาดอีกครั้งใน 10 นาที ลองฝึกด้วยโจทย์อีกแบบก่อนได้':due?`ยังมีอีก ${due} คำที่ถึงนัด`:'ครบชุดแล้ว ลองใช้คำในบทถัดไปได้เลย'}</p>
-      ${next && !s.isExplorePractice && !mistakes.length && !due?`<div class="next-words"><small>เลเวล ${next.num} · ${kinds[next.kind]}</small><b lang="zh-Hans">${next.items.slice(0,4).map(i=>i.hanzi).join('　')}</b></div>`:''}
+      ${s.sentenceMiss?`<div class="explain">${esc(s.quizQuestions.find(q=>q.scene&&q.failed).item.hanzi)}<br>${esc(s.quizQuestions.find(q=>q.scene&&q.failed).scene.tip)}</div>`:''}
+      <p>${s.isExplorePractice?'ชุดสำรวจไม่เพิ่มคำเข้าคิวอัตโนมัติ':failed?'ลองทำข้อเดิมอีกครั้งได้โดยไม่เปลี่ยนคะแนนและนัดทบทวน':s.quizQuestions[0].origin?'แก้ครบแล้ว คะแนนและนัดทบทวนเดิมยังอยู่':due?`ยังมีอีก ${due} คำที่ถึงนัด`:'ครบชุดแล้ว ลองใช้คำในบทถัดไปได้เลย'}</p>
+      ${next && !s.isExplorePractice && !failed && !due?`<div class="next-words"><small>เลเวล ${next.num} · ${kinds[next.kind]}</small><b lang="zh-Hans">${next.items.slice(0,4).map(i=>i.hanzi).join('　')}</b></div>`:''}
       <div class="stack">
-        ${mistakes.length?'<button class="btn btn-jade" data-action="missed-only">ลองใหม่เฉพาะคำที่พลาด</button>':''}
-        ${!s.isExplorePractice?(due?`<button class="btn ${mistakes.length?'btn-soft':'btn-primary'}" data-action="due-only">ทวนคำที่ถึงนัดต่อ</button>`:levelButton+'<button class="btn btn-soft" data-action="start-srs-quiz">ฝึกชุดผสมต่อ</button>'):''}
+        ${retryButton(s)}
+        ${!s.isExplorePractice?(due?`<button class="btn ${failed?'btn-soft':'btn-primary'}" data-action="due-only">ทวนคำที่ถึงนัดต่อ</button>`:levelButton+'<button class="btn btn-soft" data-action="start-srs-quiz">ฝึกชุดผสมต่อ</button>'):''}
         <button class="btn text-only" data-action="exit-session">พักก่อน</button>
       </div></section></div>`;
   }
@@ -1782,7 +1822,7 @@
     return `<div class="card fixes"><h3>แก้จุดที่ยังจำสับสน</h3>
       <p>คำที่พลาดจะอยู่ที่นี่จนกว่าจะตอบได้เองเมื่อถึงนัด ฝึกครั้งละไม่เกิน 6 คำ</p>
       <div class="tokens">${weak.slice(0,8).map(id=>`<button data-action="open-detail" data-id="${id}">${C.getItem(id).hanzi}</button>`).join('')}</div>
-      <div class="btn-group"><button class="btn btn-soft" data-action="weak" ${weak.length?'':'disabled'}>แก้คำผิด (${weak.length})</button>
+      <div class="btn-group"><button class="btn btn-soft" data-action="weak" ${weak.length?'':'disabled'}>ทวนคำที่เคยพลาด (${weak.length})</button>
       <button class="btn btn-soft" data-action="star-drill" ${st.stars.length?'':'disabled'}>คำติดดาว (${st.stars.length})</button></div>
     </div>`;
   }
@@ -1835,7 +1875,7 @@
       </div>
 
       ${goalHTML()}
-      <div class="my-summary">${st.streak.count?'ฝึกต่อเนื่อง '+S.getActiveStreak()+' วัน · ':''}${st.xp} XP</div>
+      <div class="my-summary">${st.streak.count?'ฝึกต่อเนื่อง '+S.getActiveStreak()+' วัน · ':''}${st.xp} XP · v3.0.1</div>
       <div class="srs-summary-grid" style="grid-template-columns:repeat(2,1fr);">
         <div class="stat-mini"><div class="val" style="color:var(--red);">${learnedCount}</div><div class="lbl">คำในคิวฝึก</div></div>
         <div class="stat-mini"><div class="val" style="color:var(--blue);">${knownCharCount} / ${totalAtlasChars}</div><div class="lbl">ตัวอักษรที่เคยฝึก</div></div>
@@ -1945,13 +1985,13 @@
             ${location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? '✓ เปิดผ่าน HTTPS/Localhost แล้ว' : '⚠️ ต้องเปิดผ่านลิงก์เว็บ HTTPS (เช่น GitHub Pages)'}
           </span>
           <span class="pwa-pill ${swStatus === 'ready' ? 'ok' : 'warn'}">
-            ${swStatus === 'ready' ? '✓ Service Worker v3.0 พร้อมติดตั้ง' : swStatus === 'error'?'โหลดข้อมูลออฟไลน์ไม่สำเร็จ':swStatus === 'file' ? 'เปิดจากไฟล์ตรง (ยังติดตั้งไม่ได้)' : 'กำลังเตรียมระบบออฟไลน์...'}
+            ${swStatus === 'ready' ? '✓ Service Worker v3.0.1 พร้อมติดตั้ง' : swStatus === 'error'?'โหลดข้อมูลออฟไลน์ไม่สำเร็จ':swStatus === 'file' ? 'เปิดจากไฟล์ตรง (ยังติดตั้งไม่ได้)' : 'กำลังเตรียมระบบออฟไลน์...'}
           </span>
           <span class="pwa-pill ${window.matchMedia && window.matchMedia('(display-mode: standalone)').matches ? 'ok' : ''}">
             ${window.matchMedia && window.matchMedia('(display-mode: standalone)').matches ? '✓ เปิดในโหมดแอปติดเครื่องแล้ว' : 'โหมดเบราว์เซอร์'}
           </span>
         </div>
-        ${deferredInstallPrompt ? `<button class="btn btn-primary btn-block" style="margin-bottom:10px;" data-action="pwa-install">📲 ติดตั้ง ZìLè v3.0 ลงเครื่องนี้ทันที</button>` : ''}
+        ${deferredInstallPrompt ? `<button class="btn btn-primary btn-block" style="margin-bottom:10px;" data-action="pwa-install">📲 ติดตั้ง ZìLè v3.0.1 ลงเครื่องนี้ทันที</button>` : ''}
         <p>ใช้รุ่นเว็บผ่าน HTTPS แล้วเลือกติดตั้งหรือเพิ่มลงหน้าจอหลักจากเมนูเบราว์เซอร์ ไฟล์ HTML ที่เปิดโดยตรงใช้เรียนได้โดยไม่ต้องติดตั้ง</p>
       </div></details></div>
     `;
@@ -2238,7 +2278,7 @@
     if (activeSession) {
       if(activeSession.phase==='quiz'&&S.getState().settings.quiet){
         const a=activeSession,q=a.quizQuestions[a.quizIdx];
-        if(q.kind==='listen'&&!a.answered)a.quizQuestions[a.quizIdx]=Q.question('meaning',q.item,a.level?.items||C.ITEMS);
+        if(q.kind==='listen'&&!a.answered){q.kind='meaning';saveCurrentQuiz(a);}
       }
       if (activeSession.mode === 'lesson') renderLessonSession();
       else if (activeSession.mode === 'srs-flash') renderSrsFlashSession();
@@ -2327,7 +2367,7 @@
         const visItems = visIds.map(id => C.getItem(id)).filter(Boolean);
         const qs=Q.buildVisualDeck(visItems,6);
         if(!qs.length){showToast('ชุดนี้ยังไม่มีภาพ ลองฝึกแบบผสมแทน');return quick();}
-        beginQuiz(qs);
+        beginQuiz(qs,null,{scope:activeTab==='review'?reviewScope:'auto'});
         break;
       }
       case 'chapter-visual-game': {
@@ -2406,7 +2446,7 @@
         showToast(quiet?'เปิดโหมดเงียบ · ฝึกด้วยการอ่าน':'เปิดเสียงแล้ว');
         break;
       }
-      case 'missed-only':drill([...new Set(activeSession.missed)],{explore:activeSession.isExplorePractice});break;
+      case 'missed-only':retryFailed();break;
       case 'weak':drill(S.buildReviewQueue({scope:'weak',count:6}),{scope:'weak'});break;
       case 'star-drill':drill(S.buildReviewQueue({scope:'stars',count:8}),{scope:'stars'});break;
       case 'star':{
@@ -2672,7 +2712,7 @@
             render();
             A.speak(activeSession.teachCards[activeSession.teachIdx].hanzi);
           } else {
-            activeSession.phase = 'quiz';S.bookmark(activeSession.level.num,6);
+            activeSession.phase = 'quiz';S.bookmark(activeSession.level.num,6,quizProgress(activeSession));
             activeSession.quizIdx = 0;
             activeSession.answered = false;
             render();
@@ -2686,7 +2726,7 @@
       case 'quiz-hint':
         if (activeSession) {
           const q = activeSession.quizQuestions[activeSession.quizIdx];
-          if (q) { q.showHint = true; A.playSfx('flip'); render(); }
+          if (q && !activeSession.answered) { q.showHint = true; saveCurrentQuiz(activeSession); A.playSfx('flip'); render(); }
         }
         break;
 
@@ -2743,6 +2783,7 @@
         const q = activeSession.quizQuestions[activeSession.quizIdx];
         if (!q.selectedLeft) { showToast('แตะอักษรจีนฝั่งซ้ายก่อนนะครับ'); return; }
         const rightId = target.dataset.id;
+        if(q.matchedIds.includes(rightId)||q.matchedIds.includes(q.selectedLeft))return;
         if (q.selectedLeft === rightId) {
           q.matchedIds.push(rightId);
           q.selectedLeft = null;
@@ -2759,6 +2800,7 @@
           A.playSfx('wrong');
           setTimeout(() => { if (q.wrongPair && activeSession?.quizQuestions?.[activeSession.quizIdx]===q) { q.wrongPair = null; render(); } }, 420);
         }
+        saveCurrentQuiz(activeSession);
         render();
         break;
       }
