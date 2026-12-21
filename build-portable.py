@@ -8,7 +8,7 @@ html=(root/'index.html').read_text(encoding='utf-8')
 html=re.sub(r'  <link rel="(manifest|apple-touch-icon)"[^>]*>', '', html)
 html=re.sub(r'href="(\./icons/[^"]+)"',lambda m:'href="'+data(root/m.group(1))+'"',html)
 html=re.sub(r'<link rel="stylesheet" href="([^"]+)" />',lambda m:'<style>\n'+(root/m.group(1)).read_text(encoding='utf-8')+'\n</style>',html)
-assets={'./images/'+p.name:data(p) for p in sorted((root/'images').iterdir()) if p.is_file()}
+assets={'./images/'+p.name:data(p) for p in sorted((root/'images').iterdir()) if p.is_file() and not p.name.startswith('screenshot-')}
 table="""(function(){
   const assets=ASSETS;
   // Keep image references short when rendering study cards and chapter lists repeatedly.
@@ -30,11 +30,11 @@ def script(m):
     src=m.group(1)
     js=(root/src).read_text(encoding='utf-8')
     if src.endswith('/app.js'):
-        js=js[:js.index("  if ('serviceWorker' in navigator")] +js[js.index("  window.addEventListener('beforeinstallprompt'"):]
+        js=js[:js.index("  if ('serviceWorker' in navigator")] +"  swStatus = 'file';\n"+js[js.index("  window.addEventListener('beforeinstallprompt'"):]
     if src.endswith('/curriculum.js'):
         js=table+'\n'+js
     assert '</script' not in js.lower()
     return '<script>\n'+js+'\n</script>'
 html=re.sub('<script src="([^"]+)"></script>',script,html)
 assert not re.search(r'<(?:script|link) [^>]*(?:src|href)="\./',html)
-(root.parent/'Zile-500.html').write_text(html,encoding='utf-8')
+(root.parent/'Zile-Chinese-3.0.html').write_text(html,encoding='utf-8')

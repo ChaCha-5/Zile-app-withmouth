@@ -24,6 +24,20 @@
     return '';
   }
 
+  // Strictly returns ONLY zero-spoiler real-world concept art (ZileConceptArt + ZilePictographsExtra).
+  // NEVER returns stroke-outline overlays from pictographs.js!
+  function getQuizConceptArt(ch) {
+    if (!ch) return '';
+    if (global.ZileConceptArt && global.ZileConceptArt[ch]) return global.ZileConceptArt[ch];
+    if (global.ZilePictographsExtra && global.ZilePictographsExtra[ch]) return global.ZilePictographsExtra[ch];
+    if (ALL_PICTO[ch]) return ALL_PICTO[ch];
+    return '';
+  }
+
+  function hasQuizConcept(ch) {
+    return Boolean(getQuizConceptArt(ch));
+  }
+
   function hasPicto(ch) {
     return Boolean(getPictoArt(ch));
   }
@@ -635,149 +649,74 @@
     `
   };
 
-  // Semantic rules mapping Chinese chars/Thai keywords -> rich Scene Motif
-  const SCENE_RULES = [
-    ['airplane', /[飞航机]|สนามบิน|เครื่องบิน|เที่ยวบิน/],
-    ['train', /火车|高铁|动车|地铁|站台|รถไฟ|สถานี/],
-    ['car', /汽车|出租车|车|驾|ขับ|รถเมล์|แท็กซี่|จราจร/],
-    ['bicycle', /自行|骑|จักรยาน/],
-    ['ship', /船|舟|轮渡|游轮|港|码头|เรือ|ท่าเรือ/],
-    ['hospital', /医|院|护|手术|诊|โรงพยาบาล|หมอ|แพทย์/],
-    ['medicine', /药|病|感冒|发烧|疼|痛|疫苗|过敏|ยา|ป่วย|ไข้|สุขภาพ|รักษา/],
-    ['school', /校|教|师|学|课|考|毕|论文|โรงเรียน|ครู|เรียน|สอบ|ศึกษา/],
-    ['book', /书|读|字|词|诗|小说|典|读|报|杂志|หนังสือ|อ่าน|นิยาย|พจนานุกรม|วรรณกรรม/],
-    ['coffee', /咖啡|กาแฟ/],
-    ['tea', /茶|ชงชา|น้ำชา|ชาจีน/],
-    ['noodles', /面|粉|粥|汤|บะหมี่|ก๋วยเตี๋ยว|โจ๊ก|ซุป/],
-    ['dumpling', /饺|包|馒|馄|粽|เกี๊ยว|ซาลาเปา|บะจ่าง/],
-    ['hotpot', /火锅|辣|炒|烤|炖|蒸|煎|炸|烹|厨|หม้อไฟ|ปรุง|เผ็ด|ปิ้ง|ย่าง|ทอด/],
-    ['fruit', /果|瓜|苹|桃|梨|橘|蕉|莓|葡|芒|荔|榴|樱|ผลไม้|แตงโม|แอปเปิ้ล|ส้ม/],
-    ['rice', /饭|米|菜|餐|吃|饿|饱|碗|筷|ข้าว|อาหาร|กิน|อิ่ม|หิว|ร้านอาหาร/],
-    ['shopping', /买|卖|店|商|市|购|货|折|包|ซื้อ|ขาย|ร้าน|ช้อป|ตลาด|ลดราคา/],
-    ['money', /钱|币|块|元|贵|便宜|薪|资|税|银|存|贷|股|财|เงิน|ราคา|ถูก|แพง|ธนาคาร|หุ้น|ธุรกิจ/],
-    ['clothes', /衣|裤|鞋|帽|穿|戴|服|裙|袖|เสื้อ|กางเกง|รองเท้า|หมวก|สวม|ชุด/],
-    ['home', /家|房|屋|室|厅|寓|宿|搬|住|บ้าน|ห้อง|ที่พัก|ครอบครัว|โรงแรม/],
-    ['city', /城|市|街|区|楼|广|村|ตึก|เมือง|ถนน|หมู่บ้าน|ชุมชน/],
-    ['computer', /电脑|网|软件|算法|芯片|数据|智能|代码|屏幕|คอม|เน็ต|แอป|เทคโนโลยี|ดิจิทัล/],
-    ['phone', /手机|电话|短信|微信|扫|语音|มือถือ|โทรศัพท์|แชท|ข้อความ/],
-    ['music', /音|歌|唱|舞|琴|笛|鼓|乐|เพลง|ดนตรี|ร้องเพลง|เต้นรำ/],
-    ['sport', /球|跑|跳|运|健|练|赛|瑜|กีฬา|ฟุตบอล|บาส|วิ่ง|ออกกำลังกาย|แข่ง/],
-    ['swim', /游|泳|潜|ว่ายน้ำ|ดำน้ำ/],
-    ['clock', /点|分|钟|秒|时|早|晚|准时|迟|นาฬิกา|ชั่วโมง|นาที|เวลา|สาย/],
-    ['calendar', /年|月|日|星|周|昨|今|明|季|春|夏|秋|冬|วัน|เดือน|ปี|ปฏิทิน|ฤดู|สัปดาห์/],
-    ['weather_rain', /雨|雷|暴|湿|ฝน|พายุ|ฟ้าร้อง/],
-    ['weather_snow', /雪|冰|冷|寒|冬|霜|หิมะ|น้ำแข็ง|หนาว/],
-    ['rainbow', /虹|彩|สี|รุ้ง/],
-    ['weather_sun', /晴|太阳|热|暖|光|明|阳|แดด|ร้อน|สว่าง|ดวงอาทิตย์/],
-    ['happy', /笑|乐|喜|兴|爽|欢|幸福|幽默|มีความสุข|หัวเราะ|ยิ้ม|สนุก|ยินดี/],
-    ['sad', /哭|难过|伤心|遗憾|累|烦|怕|忧|愁|เศร้า|ร้องไห้|เสียใจ|กังวล|กลัว|เหนื่อย/],
-    ['love', /爱|情|婚|浪|亲|恋|心|รัก|หัวใจ|แต่งงาน|โรแมนติก|อบอุ่น/],
-    ['lantern', /节|庆|福|祝|贺|灯|狮|龙|春联|红包|เทศกาล|ตรุษจีน|โคม|อวยพร|มงคล/],
-    ['panda', /熊猫|熊|แพนด้า|หมี/],
-    ['animal_pet', /猫|狗|兔|虎|狮|狼|狐|鹿|猴|象|猪|牛|羊|马|鸟|鱼|虫|แมว|หมา|สุนัข|สัตว์|เสือ|กระต่าย/],
-    ['rocket', /太空|宇宙|火|星|卫|探|อวกาศ|จรวด|ดาว|จักรวาล/],
-    ['globe', /世界|国际|国|球|地球|洲|外|โลก|ประเทศ|ต่างประเทศ|สากล/],
-    ['trophy', /成功|胜|赢|冠|奖|优|荣|成就|สำเร็จ|ชนะ|รางวัล|เกียรติ/],
-    ['gift', /礼|送|惊喜|ของขวัญ|มอบให้/],
-    ['key', /钥匙|密码|锁|秘密|กุญแจ|รหัสผ่าน|ความลับ/],
-    ['compass', /东|西|南|北|左|右|方向|路|导|图|ทิศ|ซ้าย|ขวา|แผนที่|นำทาง|หลงทาง/],
-    ['scroll', /历史|传统|文化|古|朝|传|诗|书|ประวัติศาสตร์|วัฒนธรรม|โบราณ|บทกวี/],
-    ['lightbulb', /想|思|意|灵|创|懂|悟|聪明|智慧|คิด|ไอเดีย|ฉลาด|เข้าใจ|ปัญญา/],
-    ['chart', /经济|投资|利润|增长|企|管|职|工|办|会|เศรษฐกิจ|ลงทุน|บริษัท|งาน|ออฟฟิศ|แผน/],
-    ['shield', /安全|保护|防|稳|卫|ปลอดภัย|ปกป้อง|ป้องกัน|มั่นคง/],
-    ['camera', /拍|照|摄|影|ถ่ายรูป|กล้อง/],
-    ['speech', /说|聊|谈|问|答|讲|吵|劝|言|话|พูด|คุย|ถาม|ตอบ|สนทนา|ภาษา/],
-    ['family', /爸|妈|父|母|哥|姐|弟|妹|爷|奶|夫|妻|孩|友|人|แม่|พ่อ|พี่|น้อง|เพื่อน|ครอบครัว|ผู้คน/],
-    ['pagoda', /宫|寺|庙|塔|亭|楼|城|พระราชวัง|วัด|เจดีย์|กำแพงเมือง/],
-    ['forest', /森|林|树|木|竹|草|ป่า|ต้นไม้|ไผ่/],
-    ['ocean', /海|河|江|湖|水|岛|滩|ทะเล|แม่น้ำ|เกาะ|น้ำ/],
-    ['flower_bloom', /花|梅|兰|荷|菊|玫|樱|ดอกไม้|กุหลาบ|บัว/],
-    ['umbrella', /伞|ร่ม/],
-    ['bridge', /桥|สะพาน/],
-    ['luggage', /旅|游|护|签|行|เที่ยว|เดินทาง|กระเป๋า|หนังสือเดินทาง/],
-    ['scale', /法|律|公|平|权|责|正|กฎ|ยุติธรรม|สิทธิ์|หน้าที่|สมดุล/],
-    ['magnifying', /查|找|研|究|搜|测|验|ตรวจ|ค้นหา|วิจัย|สังเกต/],
-    ['bed', /睡|梦|休|躺|醒|床|นอน|ฝัน|พักผ่อน|เตียง/],
-    ['table', /桌|โต๊ะ/],
-    ['chair', /椅|坐|เก้าอี้|นั่ง/],
-    ['lamp', /灯|夜|暗|โคมไฟ|กลางคืน|มืด/],
-    ['palette', /画|艺|美|色|红|黄|蓝|绿|黑|白|วาด|ศิลปะ|สวย|สี/],
-    ['science', /科|技|实|物|化|生|电|磁|วิทยาศาสตร์|ทดลอง|ไฟฟ้า|เคมี/],
-    ['sprout', /长|生|新|芽|种|农|田|土|เติบโต|เริ่มต้น|ใหม่|ปลูก/],
-    ['film', /电|视|剧|演|播|หนัง|ภาพยนตร์|ละคร|แสดง/],
-    ['handshake', /合|帮|助|谢|欢|迎|信|友|ร่วมมือ|ช่วย|ขอบคุณ|ต้อนรับ|เชื่อใจ/]
-  ];
-
+  // Only direct associations. Substring matches such as 面 in 见面 or
+  // 机 in 手机 made unrelated images appear as scored answers.
+  const sceneWords = new Map();
+  for(const [key,words] of Object.entries({
+    airplane:'飞机 飞机场 机场', train:'火车 高铁 动车', car:'汽车 出租车 轿车', bicycle:'自行车 单车',
+    ship:'船 轮船', hospital:'医院', medicine:'药 药品', school:'学校', book:'书 书本', coffee:'咖啡',
+    tea:'茶 茶水', noodles:'面条', dumpling:'饺子 水饺', hotpot:'火锅',fruit:'水果',rice:'米饭',
+    shopping:'购物 买东西', money:'钱 现金', clothes:'衣服 服装', home:'家 房子', city:'城市',
+    computer:'电脑 计算机',phone:'手机 电话', music:'音乐',sport:'运动 体育',swim:'游泳',
+    clock:'钟 钟表 闹钟',calendar:'日历',weather_rain:'雨 下雨',weather_snow:'雪 下雪',rainbow:'彩虹',
+    weather_sun:'晴天 太阳',happy:'开心 高兴',sad:'伤心 难过',love:'爱情',lantern:'灯笼',
+    panda:'熊猫 大熊猫', rocket:'火箭',globe:'地球',trophy:'奖杯',gift:'礼物 礼品',key:'钥匙',
+    compass:'指南针',lightbulb:'灯泡',chart:'图表',camera:'相机 照相机',family:'家庭 家人',
+    forest:'森林 树林',ocean:'海洋 大海',flower_bloom:'花 鲜花',umbrella:'伞 雨伞',bridge:'桥 大桥',
+    luggage:'行李箱 行李',magnifying:'放大镜',bed:'床',table:'桌子',chair:'椅子',lamp:'台灯',
+    palette:'调色板',sprout:'发芽',film:'电影',handshake:'握手'
+  })) for(const h of words.split(' ')) sceneWords.set(h,key);
   function resolveSceneKey(item) {
-    if (!item) return null;
-    if (item.visual && SCENES[item.visual]) return item.visual;
-    const text = `${item.hanzi || ''} ${item.meaning || ''}`;
-    for (const [key, rx] of SCENE_RULES) {
-      if (rx.test(text)) return key;
-    }
-    if (item.type === 'idiom') return 'idiom_seal';
-    return null;
+    const key=item?.visual||sceneWords.get(item?.hanzi);
+    return key && SCENES[key] ? key : null;
   }
 
   // Unique visual fingerprint so Picture Quizzes NEVER show two visually identical options!
   function visualKey(item) {
     if (!item) return 'none';
     if (item.artImage) return `art:${item.artImage}`;
-    if (hasPicto(item.hanzi)) return `picto:${item.hanzi}`;
-    const parts = item.parts || (Array.from(item.hanzi || '').length >= 2 ? Array.from(item.hanzi) : []);
-    if (parts.length >= 2 && parts.length <= 3 && parts.every(hasPicto)) {
-      return `fusion:${parts.join('+')}`;
-    }
+    if (hasQuizConcept(item.hanzi)) return `concept:${item.hanzi}`;
     const sc = resolveSceneKey(item);
     if (sc) return `scene:${sc}`;
-    return `fallback:${item.hanzi}`;
+    const parts = item.parts || (Array.from(item.hanzi || '').length >= 2 ? Array.from(item.hanzi) : []);
+    if (parts.length === 2 && parts.every(hasQuizConcept)) {
+      return `fusion:${parts.join('+')}`;
+    }
+    return `none:${item.hanzi}`;
   }
 
-  // Is this item strong for pure-picture quizzes (distinct unmistakable image without text)?
+  // Strictly true ONLY if the item has a genuine, ZERO-SPOILER real-world picture (never stroke outlines or generic shapes!)
   function isStrongPictureItem(item) {
     if (!item) return false;
     if (item.artImage) return true;
-    if (hasPicto(item.hanzi)) return true;
+    if (hasQuizConcept(item.hanzi)) return true;
+    if (resolveSceneKey(item)) return true;
     const parts = item.parts || (Array.from(item.hanzi || '').length >= 2 ? Array.from(item.hanzi) : []);
-    if (parts.length >= 2 && parts.length <= 3 && parts.every(hasPicto)) return true;
-    return Boolean(resolveSceneKey(item));
+    if (parts.length === 2 && parts.every(hasQuizConcept)) return true;
+    return false;
   }
 
-  // Render pure ZERO-TEXT picture card (for Visual Pick, Picto-to-Hanzi, Visual Match, Visual Fusion!)
+  // Render 100% ZERO-SPOILER, ZERO-TEXT picture (safe for Visual Pick, Picto-to-Hanzi, Visual Match, Visual Fusion!)
   function renderPurePicture(item, opts = {}) {
     const size = opts.size || 136;
     if (!item) return '';
 
-    // 1. Flagship AI art card (always zero text!)
+    // 1. Flagship AI art card (zero text, zero strokes!)
     if (item.artImage) {
       return `<img class="vp-img" src="${item.artImage}" alt="" width="${size}" height="${size}" loading="lazy" />`;
     }
 
-    // 2. Bespoke single-char pictograph ART LAYER ONLY (NO <text> Hanzi!)
-    if (hasPicto(item.hanzi)) {
+    // 2. Pure real-world concept illustration (ZileConceptArt / ZilePictographsExtra — NEVER pictographs.js stroke overlays!)
+    if (hasQuizConcept(item.hanzi)) {
       return `
         <svg class="vp-svg" viewBox="0 0 240 240" width="${size}" height="${size}" aria-hidden="true">
           <rect width="240" height="240" rx="28" fill="#FFFBF4"/>
-          ${getPictoArt(item.hanzi)}
+          ${getQuizConceptArt(item.hanzi)}
         </svg>
       `;
     }
 
-    // 3. Compound visual fusion (side-by-side pure pictograph art of its 2-3 building blocks!)
-    const parts = item.parts || (Array.from(item.hanzi || '').length >= 2 ? Array.from(item.hanzi) : []);
-    if (parts.length === 2 && parts.every(hasPicto)) {
-      return `
-        <svg class="vp-svg" viewBox="0 0 240 240" width="${size}" height="${size}" aria-hidden="true">
-          <rect width="240" height="240" rx="28" fill="#FFFBF4"/>
-          <g transform="translate(4, 48) scale(0.46)">${getPictoArt(parts[0])}</g>
-          <circle cx="120" cy="120" r="14" fill="#E5483A"/>
-          <path d="M113 120 L127 120 M120 113 L120 127" stroke="#FFFDF8" stroke-width="4" stroke-linecap="round"/>
-          <g transform="translate(126, 48) scale(0.46)">${getPictoArt(parts[1])}</g>
-        </svg>
-      `;
-    }
-
-    // 4. Curated Semantic Scene Illustration (ZERO text!)
+    // 3. Specific Curated Semantic Scene Illustration (ZERO text!)
     const sceneKey = resolveSceneKey(item);
     if (sceneKey && SCENES[sceneKey]) {
       return `
@@ -788,18 +727,40 @@
       `;
     }
 
-    // 5. Partial pictograph fallback (if at least 1 constituent char has a pictograph)
-    const pictoPart = parts.find(hasPicto);
-    if (pictoPart) {
+    // 4. Compound visual fusion using ONLY zero-spoiler concept art of its 2 building blocks!
+    const parts = item.parts || (Array.from(item.hanzi || '').length >= 2 ? Array.from(item.hanzi) : []);
+    if (parts.length === 2 && parts.every(hasQuizConcept)) {
       return `
         <svg class="vp-svg" viewBox="0 0 240 240" width="${size}" height="${size}" aria-hidden="true">
           <rect width="240" height="240" rx="28" fill="#FFFBF4"/>
-          <g transform="translate(24, 24) scale(0.8)">${getPictoArt(pictoPart)}</g>
+          <g transform="translate(4, 48) scale(0.46)">${getQuizConceptArt(parts[0])}</g>
+          <circle cx="120" cy="120" r="14" fill="#E5483A"/>
+          <path d="M113 120 L127 120 M120 113 L120 127" stroke="#FFFDF8" stroke-width="4" stroke-linecap="round"/>
+          <g transform="translate(126, 48) scale(0.46)">${getQuizConceptArt(parts[1])}</g>
         </svg>
       `;
     }
 
-    // 6. Clean abstract warm geometric emblem (never broken or blank)
+    // 5. Partial zero-spoiler concept fallback (for Study Card / Library thumbnails only)
+    const conceptPart = parts.find(hasQuizConcept);
+    if (conceptPart) {
+      return `
+        <svg class="vp-svg" viewBox="0 0 240 240" width="${size}" height="${size}" aria-hidden="true">
+          <rect width="240" height="240" rx="28" fill="#FFFBF4"/>
+          <g transform="translate(24, 24) scale(0.8)">${getQuizConceptArt(conceptPart)}</g>
+        </svg>
+      `;
+    }
+
+    // 6. Clean warm editorial emblem (Study Card decorative fallback — never used as a quiz option because isStrongPictureItem=false!)
+    if (item.type === 'idiom' && SCENES.idiom_seal) {
+      return `
+        <svg class="vp-svg" viewBox="0 0 240 240" width="${size}" height="${size}" aria-hidden="true">
+          <rect width="240" height="240" rx="28" fill="#FFFBF4"/>
+          ${SCENES.idiom_seal}
+        </svg>
+      `;
+    }
     const palettes = [['#FDECEB', '#E5483A', '#F2A93B'], ['#E6F5F1', '#1E8A72', '#F2A93B'], ['#E8F2FC', '#2B72C4', '#E5483A'], ['#FEF4DF', '#D98218', '#1E8A72']];
     const hash = Array.from(item.hanzi || '字').reduce((a, c) => a + c.charCodeAt(0), 0);
     const pal = palettes[hash % palettes.length];
@@ -813,7 +774,7 @@
     `;
   }
 
-  // Render visual fusion equation ([pic1] + [pic2] = ?) for Chineasy Visual Fusion Quiz
+  // Render visual fusion equation ([concept1] + [concept2] = ?) for Chineasy Visual Fusion Quiz
   function renderFusionEquation(item, opts = {}) {
     const parts = (item.parts || Array.from(item.hanzi || '')).slice(0, 3);
     const sz = opts.size || 88;
@@ -833,12 +794,14 @@
   global.ZileVisual = {
     syncPictographs,
     hasPicto,
+    hasQuizConcept,
     getPictoArt,
+    getQuizConceptArt,
     resolveSceneKey,
     visualKey,
     isStrongPictureItem,
     renderPurePicture,
     renderFusionEquation,
-    sceneCount: () => Object.keys(SCENES).length
+    sceneCount: () => Object.keys(SCENES).length + Object.keys(global.ZileConceptArt || {}).length
   };
 })(window);

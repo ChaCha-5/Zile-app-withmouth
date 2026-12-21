@@ -1,4 +1,4 @@
-// ZìLè v2.0 Practice Engine — Adds 4 Flagship Chineasy Visual Quiz Modes (visual_pick, picto_to_hanzi, visual_match, visual_fusion)
+// ZìLè 3.0 Practice Engine — Zero-Spoiler Visual Quizzes + Adaptive Level-Scaled Review & 500-Level Drills
 (function (g) {
   'use strict';
 
@@ -45,6 +45,7 @@
     const out = [];
 
     for (const i of pool) {
+      if (!i) continue;
       const ms = i.meaning.split('/').map((x) => x.trim());
       if (used.has(i.id) || py.has(numbered(i)) || ms.some((m) => meanings.has(m))) continue;
       if (requireDistinctVisual && V) {
@@ -64,48 +65,80 @@
 
   const wordPool = (C.CORE_ITEMS || C.ITEMS).filter((i) => Array.from(i.hanzi).length === 1).map((i) => i.hanzi);
   const fullPool = C.CORE_ITEMS || C.ITEMS;
-  const strongVisualPool = () => (V ? fullPool.filter((i) => V.isStrongPictureItem(i)) : fullPool);
+  const byTier=new Map(C.TIERS.map(t=>[t.id,fullPool.filter(i=>i.tierId===t.id)]));
+  const pictures=fullPool.filter(i=>V.isStrongPictureItem(i));
+  const strongVisualPool=()=>pictures;
+  const unique=items=>[...new Map(items.filter(Boolean).map(i=>[i.id,i])).values()];
 
   function canVisualFusion(item) {
     if (!V || !item || !item.parts || item.parts.length < 2 || item.parts.length > 3) return false;
-    return item.parts.every((ch) => V.hasPicto(ch));
+    return item.parts.every((ch) => (V.hasQuizConcept ? V.hasQuizConcept(ch) : V.hasPicto(ch)));
   }
 
-  function question(kind, item, pool) {
-    if (kind === 'cloze' && !(item.example && item.example.zh && item.example.zh.includes(item.hanzi))) kind = 'thai_to_hanzi';
+  const examples=new Map();
+  for(const item of C.ALL_ITEMS){
+    const ex=item.example;
+    if(ex?.zh.includes(item.hanzi)) examples.set(item.id,[ex]);
+  }
+  for(const [h,zh,pinyin,th] of g.ZileContexts){
+    const item=C.getByHanzi(h);
+    if(!item || !zh.includes(h)) continue;
+    if(!examples.has(item.id)) examples.set(item.id,[]);
+    examples.get(item.id).push({zh,pinyin,th});
+  }
+  function hasCloze(item){ return examples.has(item.id); }
+  function question(kind,item,pool){
+    if(kind==='cloze'||kind==='context'){
+      const variants=examples.get(item.id);
+      if(!variants) kind=kind==='context'?'recall':'thai_to_hanzi';
+      else{
+        const seen=g.ZileStore.getState().srs[item.id]?.contexts||0;
+        if(variants.length>1 || variants[0]!==item.example)
+          item={...item,example:variants[seen%variants.length]};
+      }
+    }
     if (kind === 'assembly' && !(item.parts && item.parts.length >= 2)) kind = 'tones';
-    if (kind === 'listen' && g.ZileStore && g.ZileStore.getState().settings.quiet) kind = 'visual_pick';
-
-    if (kind === 'visual_fusion' && !canVisualFusion(item)) {
+    if (kind === 'listen' && g.ZileStore && g.ZileStore.getState().settings.quiet) {
       kind = V && V.isStrongPictureItem(item) ? 'visual_pick' : 'meaning';
     }
+
+    if (kind === 'visual_fusion' && !canVisualFusion(item)) {
+      kind = V && V.isStrongPictureItem(item) ? 'visual_pick' : (hasCloze(item) ? 'cloze' : 'meaning');
+    }
     if ((kind === 'visual_pick' || kind === 'picto_to_hanzi') && V && !V.isStrongPictureItem(item)) {
-      kind = 'meaning';
+      kind = hasCloze(item) ? 'cloze' : 'meaning';
     }
 
     if (kind === 'tones') return { kind, item, slots: [] };
-    if (kind === 'recall') return { kind, item };
+    if (kind === 'recall'||kind==='context') return { kind, item };
     if (kind === 'assembly') {
       const extras = shuffle(wordPool.filter((h) => !item.parts.includes(h))).slice(0, Math.max(2, 6 - item.parts.length));
       return { kind, item, slots: [], pool: shuffle([...item.parts, ...extras]) };
     }
 
-    const needDistinctPic = kind === 'visual_pick';
-    const same = shuffle(pool || []);
-    const tier = shuffle(fullPool.filter((i) => i.tierId === item.tierId));
-    const allVis = shuffle(strongVisualPool());
-    const size = (i) => i.hanzi.length === item.hanzi.length;
-
-    let candidates = [...same.filter(size), ...tier.filter(size), ...same, ...tier];
-    if (needDistinctPic) candidates = [...candidates, ...allVis];
-
-    const list = distinct(candidates, 3, [item], needDistinctPic);
-    if (list.length < 3) {
-      // Graceful fallback if fewer than 3 distinct visual distractors exist
-      const fallbackList = distinct([...same, ...tier, ...shuffle(fullPool)], 3, [item], false);
-      return { kind: needDistinctPic ? 'meaning' : kind, item, options: shuffle([item, ...fallbackList]) };
+    const picture=kind==='visual_pick';
+    const same=shuffle(pool||[]), size=i=>i.hanzi.length===item.hanzi.length;
+    // With more successful recalls, favour options close in sound or form.
+    // Distinct still rejects overlapping glosses and exact homophones.
+    const memory=g.ZileStore.getState().srs[item.id];
+    if(!picture && (memory?.clean>=2 || memory?.reps>=2 || item.levelNum>=217)){
+      const sound=flat(item.pinyin), chars=new Set(item.hanzi);
+      const ranked=shuffle(byTier.get(item.tierId)||[]).filter(size).map(i=>{
+        const py=flat(i.pinyin);
+        const shared=Array.from(i.hanzi).some(ch=>chars.has(ch));
+        const alike=py===sound?4:py.slice(0,2)===sound.slice(0,2)?2:py.slice(-2)===sound.slice(-2)?1:0;
+        return {i,score:(kind==='listen'||kind==='pinyin'?alike*2:alike)+(shared?3:0)+Math.random()*2};
+      }).sort((a,b)=>b.score-a.score);
+      same.unshift(...ranked.slice(0,2).map(r=>r.i));
     }
-    return { kind, item, options: shuffle([item, ...list]) };
+    const group=picture?pictures:(byTier.get(item.tierId)||fullPool);
+    let list=distinct(same.filter(size),3,[item],picture);
+    if(list.length<3){
+      const other=shuffle(group);
+      list=distinct([...same.filter(size),...other.filter(size),...same,...other],3,[item],picture);
+    }
+    if(list.length<3) return question('meaning',item,fullPool);
+    return {kind,item,options:shuffle([item,...list])};
   }
 
   function match(pool) {
@@ -124,7 +157,7 @@
   }
 
   function visualMatch(pool) {
-    const src = [...shuffle(pool || []), ...shuffle(strongVisualPool())];
+    const src = shuffle(pool || []);
     const pairs = distinct(src, 4, [], true);
     if (pairs.length < 4) return match(pool);
     return {
@@ -153,87 +186,120 @@
     };
   }
 
-  function build(level, pool = level.items) {
-    const items = shuffle(pool);
-    // Chineasy-infused core progression: visual_pick & picto_to_hanzi right inside core levels!
-    const kinds = ['listen', 'visual_pick', 'picto_to_hanzi', 'pinyin', 'tones', 'assembly'];
-    const questions = [];
-
-    if (level.kind === 'apply') {
-      kinds.splice(0, 6, 'cloze', 'visual_fusion', 'tones', 'assembly', 'cloze', 'recall');
+  function recentRates(){
+    const stats={};
+    for(const [k,ok] of g.ZileStore.getState().recentSkills){
+      const r=stats[k]??={total:0,ok:0}; r.total++; r.ok+=Number(ok);
     }
-    if (level.kind === 'check') {
-      const missed = (g.ZileStore && g.ZileStore.getState().mistakes) || {};
-      items.sort((a, b) => (missed[b.id] || 0) - (missed[a.id] || 0));
-      kinds.splice(0, 6, 'listen', 'visual_pick', 'cloze', 'picto_to_hanzi', 'tones', 'assembly', 'recall');
-    }
+    return stats;
+  }
+  function allowed(i,k){
+    if(k==='listen') return !g.ZileStore.getState().settings.quiet;
+    if(k==='assembly') return i.parts?.length>=2;
+    if(k==='visual_fusion') return canVisualFusion(i);
+    if(k==='picto_to_hanzi'||k==='visual_pick') return V.isStrongPictureItem(i);
+    if(k==='context'||k==='cloze') return hasCloze(i);
+    return true;
+  }
 
-    // Align compound item to assembly/visual_fusion slots when available
-    const asmIdx = kinds.indexOf('assembly');
-    const compIdx = items.findIndex((i) => i.parts && i.parts.length >= 2);
-    if (asmIdx >= 0 && compIdx >= 0 && items[asmIdx]) {
-      [items[asmIdx], items[compIdx]] = [items[compIdx], items[asmIdx]];
-    }
-
-    const vfIdx = kinds.indexOf('visual_fusion');
-    if (vfIdx >= 0) {
-      const fusionCand = items.findIndex((i, idx) => idx !== asmIdx && canVisualFusion(i));
-      if (fusionCand >= 0 && items[vfIdx]) {
-        [items[vfIdx], items[fusionCand]] = [items[fusionCand], items[vfIdx]];
+  // Score valid formats separately for each word. Recent errors on a skill
+  // influence the mix but never force an identical prompt twice in succession.
+  function mix(items,mode='auto',focus=null){
+    const state=g.ZileStore.getState(), stats=recentRates(), counts={};
+    const questions=[];
+    for(const item of items){
+      const c=state.srs[item.id], history=c?.formats||[];
+      const recovering=c?.relearning || (c?.clean===0 && c?.wrongCount);
+      const proficient=!recovering && (c?.reps>=2 || c?.clean>=3 || (item.levelNum && item.levelNum<=state.placedOutThrough));
+      const weights={meaning:3,thai_to_hanzi:3,pinyin:3,listen:3.6,tones:2,visual_pick:2.5,picto_to_hanzi:2.5,visual_fusion:2,assembly:2,cloze:2};
+      if(mode==='learn') Object.assign(weights,{visual_pick:5,picto_to_hanzi:4,meaning:4,assembly:4,listen:5});
+      if(mode==='apply'||mode==='check'||proficient||item.levelNum>=93||c?.clean>=1)
+        Object.assign(weights,{cloze:5,assembly:4,recall:4,tones:4});
+      if(proficient||mode==='check'||(mode==='apply' && item.levelNum>=93))
+        Object.assign(weights,{context:6,recall:5,cloze:5,meaning:1,pinyin:2});
+      if(recovering) Object.assign(weights,{meaning:5,thai_to_hanzi:4,pinyin:5,context:0,recall:0,visual_pick:4});
+      if(mode==='visual'){
+        for(const k of Object.keys(weights)) weights[k]=['visual_pick','picto_to_hanzi','visual_fusion'].includes(k)?4:0;
       }
-    }
-
-    for (const [i, kind] of kinds.entries()) {
-      if (!items[i]) break;
-      const effKind = kind === 'assembly' && compIdx === -1 ? 'thai_to_hanzi' : kind;
-      questions.push(question(effKind, items[i], pool));
-    }
-
-    if (level.kind === 'check') {
-      questions.push(match(items.slice(kinds.length)));
-      questions.push(sentence(level.scene));
+      const scores=[];
+      for(const [kind,base] of Object.entries(weights)){
+        if(!base || !allowed(item,kind)) continue;
+        const stat=stats[kind];
+        let score=base+Math.random()*2.5-(counts[kind]||0)*4;
+        if(stat?.total>=3) score+=3*(1-stat.ok/stat.total);
+        if(c?.slip===kind) score+=3;
+        if(history.includes(kind)) score-=3;
+        if(history.at(-1)===kind) score-=50;
+        if(questions.at(-1)?.kind===kind) score-=3;
+        scores.push({kind,score});
+      }
+      const kind=focus && allowed(item,focus) ? focus : scores.sort((a,b)=>b.score-a.score)[0]?.kind||'meaning';
+      counts[kind]=(counts[kind]||0)+1;
+      questions.push(question(kind,item,items));
     }
     return questions;
   }
+  function build(level,pool=level.items){
+    const items=shuffle(unique(pool));
+    if(level.kind!=='check'){
+      const qs=mix(items,level.kind);
+      if(level.num===1 && !g.ZileStore.getState().attempts[1]){
+        // Guided first step before asking for tones or free recall.
+        const first=qs.findIndex(q=>q.kind==='visual_pick'||q.kind==='meaning');
+        if(first>0) qs.unshift(qs.splice(first,1)[0]);
+        if(first<0) qs[0]=question('meaning',qs[0].item,items);
+      }
+      return qs;
+    }
+    const st=g.ZileStore.getState();
+    const priority=i=>(st.mistakes[i.id]||0)*1000000-(st.srs[i.id]?.turn||0);
+    items.sort((a,b)=>priority(b)-priority(a));
+    const qs=mix(items.slice(0,7),'check');
+    const board=match(items.slice(7));
+    qs.push(board.pairs.length===4 ? board : question('meaning',items[7],items));
+    if(level.scene) qs.push(sentence(level.scene));
+    return qs;
+  }
 
-  // Dedicated 100% Chineasy-style Visual Practice Deck (for Home/Review/Explore Collections!)
-  function buildVisualDeck(sourceItems, count = 6) {
-    const candidates = shuffle((sourceItems && sourceItems.length ? sourceItems : strongVisualPool()).filter((i) => !V || V.isStrongPictureItem(i)));
-    const pool = candidates.length >= 4 ? candidates : shuffle(strongVisualPool());
-    const qs = [];
-    const used = new Set();
+  function buildReviewSession(items,opts={}){
+    const pool=unique(items||[]), st=g.ZileStore.getState();
+    const count=Math.min(pool.length,opts.count||8);
+    if(!count) return [];
+    const extra=[];
+    if(opts.includeSentence!==false && count>=7 && !opts.focus && st.recentSkills.at(-1)?.[0]!=='sentence'){
+      const checks=C.LEVELS.filter(l=>l.scene && (st.completedLevels.includes(l.num)||l.num<=st.placedOutThrough)
+        && (!opts.scope?.startsWith('hsk')||l.tierId===opts.scope));
+      const available=checks.filter(l=>!st.scenes.includes(l.num));
+      const recycled=st.scenes.map(n=>checks.find(l=>l.num===n)).filter(Boolean);
+      const choice=(st.turn-(st.lastSceneTurn??-100)>=12)
+        ? shuffle(available.slice(-8))[0] || recycled[0] : null;
+      if(choice && !st.srs[pool[count-1].id]?.relearning && !pool.slice(0,count).every(i=>st.srs[i.id]?.dueAt<=Date.now())){
+        extra.push(sentence(choice.scene));
+      }
+    }
+    // A matching board consumes four distinct targets, never borrowed from
+    // answers that have already appeared as individual questions.
+    const n=count-extra.length;
+    if(!opts.focus && pool.length>=n+3 && n>=5 && Math.random()<0.55){
+      const candidates=pool.slice(n-1,n+3);
+      const board=candidates.every(i=>V.isStrongPictureItem(i))?visualMatch(candidates):match(candidates);
+      if(board.pairs.length===4) extra.unshift(board);
+    }
+    return [...mix(shuffle(pool.slice(0,count-extra.length)), 'auto',opts.focus),...extra];
+  }
 
-    const take = (pred) => {
-      const idx = pool.findIndex((x) => !used.has(x.id) && (!pred || pred(x)));
-      if (idx === -1) return null;
-      used.add(pool[idx].id);
-      return pool[idx];
-    };
-
-    const q1 = take();
-    if (q1) qs.push(question('visual_pick', q1, pool));
-
-    const q2 = take();
-    if (q2) qs.push(question('picto_to_hanzi', q2, pool));
-
-    const q3 = take(canVisualFusion) || take();
-    if (q3) qs.push(question(canVisualFusion(q3) ? 'visual_fusion' : 'visual_pick', q3, pool));
-
-    const q4 = take();
-    if (q4) qs.push(question('visual_pick', q4, pool));
-
-    const q5 = take();
-    if (q5) qs.push(question('picto_to_hanzi', q5, pool));
-
-    // Final round: 4-pair Visual Picture <-> Hanzi Matching Board!
-    const matchPool = pool.filter((x) => !used.has(x.id));
-    qs.push(visualMatch(matchPool.length >= 4 ? matchPool : pool));
-
-    return qs.slice(0, count);
+  function buildVisualDeck(sourceItems,count=6){
+    const pool=unique(sourceItems||strongVisualPool()).filter(i=>V.isStrongPictureItem(i));
+    const tail=pool.slice(count-1);
+    const board=tail.length>=4 ? visualMatch(tail) : null;
+    const qs=mix(shuffle(pool.slice(0,board?count-1:count)),'visual');
+    if(board) qs.push(board);
+    return qs;
   }
 
   g.ZilePractice = {
-    build,
+    build, recentRates, allowed,
+    buildReviewSession,
     buildVisualDeck,
     question,
     match,

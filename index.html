@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="referrer" content="no-referrer" />
   <meta name="theme-color" content="#fbfaf7" />
-  <meta name="description" content="ZìLè 字乐 ver 2.5 เรียนภาษาจีนด้วยภาพช่วยจำ แอนิเมชันรูปปากและลิ้นจากด้านข้าง แบบฝึกเลือกภาพแบบ Chineasy ครบ 500 เลเวล 2,451 ตัวอักษร 3,792 คำศัพท์ และทบทวน FSRS-4.5" />
+  <meta name="description" content="ZìLè 字乐 ver 3.0 เรียนภาษาจีนด้วยภาพช่วยจำ แอนิเมชันรูปปากและลิ้นจากด้านข้าง แบบฝึกเลือกภาพตามความหมาย ครบ 500 เลเวล 2,451 ตัวอักษร 3,792 คำศัพท์ และทบทวน แบบเว้นระยะตามความจำ" />
   <script>
     try {
       const pref=JSON.parse(localStorage.getItem('zile_chinese_state_v3')||'{}').settings?.theme;
@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="ZìLè 字乐" />
-  <title>ZìLè 字乐 v2.5 — เรียนอักษรจีนด้วยภาพ รูปปาก-ลิ้น · 500 เลเวล</title>
+  <title>ZìLè 字乐 v3.0 — เรียนอักษรจีนด้วยภาพ รูปปาก-ลิ้น · 500 เลเวล</title>
 
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
@@ -27,13 +27,14 @@
 
   <link rel="stylesheet" href="./css/style.css" />
   <link rel="stylesheet" href="./css/zile.css" />
+  <link rel="stylesheet" href="./css/learning.css" />
 </head>
 <body>
   <svg aria-hidden="true" width="0" height="0" style="position:absolute"><symbol id="i-learn" viewBox="0 0 24 24"><path d="M3 5Q7 3 12 6Q17 3 21 5V19Q17 17 12 20Q7 17 3 19ZM12 6V20"/></symbol><symbol id="i-review" viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 1.5 7M4 4v6h6M12 8v4l3 2"/></symbol><symbol id="i-lab" viewBox="0 0 24 24"><path d="M4 5h5a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v4h-6a3 3 0 1 0-6 0H4Z"/></symbol><symbol id="i-library" viewBox="0 0 24 24"><path d="M4 4v16M8 4v16M12 7v13M15 5l5 14"/></symbol><symbol id="i-stats" viewBox="0 0 24 24"><path d="M4 20v-8h3v8zM11 20V4h3v16zM18 20V9h3v11z"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 13A9.2 9.2 0 1 1 11 3 7.6 7.6 0 0 0 21 13Z"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-13h-7Z"/></symbol><symbol id="i-fire" viewBox="0 0 24 24"><path d="M12 2C12 8 4 10 5 15a7 7 0 0 0 14-1c0-2-1-4-2-5 0 2-1 3-2 3 1-4 0-7-3-10Z"/></symbol><symbol id="i-sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 9q3 3 0 6M19 6q6 6 0 12"/></symbol><symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 10l5 5m-5 0 5-5"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol><symbol id="i-goal" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9M16 12a4 4 0 1 1-4-4M12 12l8-8M17 3v4h4"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 10h12q1 0 1 1v8q0 1-1 1H6q-1 0-1-1v-8q0-1 1-1ZM8 10V7a4 4 0 1 1 8 0v3M12 14v2"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol><symbol id="i-trophy" viewBox="0 0 24 24"><path d="M7 4h10v6a5 5 0 0 1-10 0ZM7 6H3q0 6 5 6m9-6h4q0 6-5 6m-4 3v5m-4 0h8"/></symbol><symbol id="i-tone" viewBox="0 0 24 24"><path d="M2 12h3m3-6v12m4-15v18m4-14v10m3-5h3"/></symbol><symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l3 6 6 1-4.5 4.5 1 6L12 18l-5.5 2.5 1-6L3 10l6-1Z"/></symbol><symbol id="i-card" viewBox="0 0 24 24"><path d="M4 5h16v14H4ZM8 10h8M8 14h4"/></symbol><symbol id="i-calendar" viewBox="0 0 24 24"><path d="M4 5h16v15H4ZM8 3v4m8-4v4M4 10h16M8 15l2 2 5-4"/></symbol><symbol id="i-pic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-4 4-2-2-5 5"/></symbol></svg>
   <div class="app-shell">
     <header class="topbar"><div class="mast">
       <div class="brand"><div class="brand-seal" lang="zh-Hans" aria-hidden="true">字</div><h1>ZìLè <span lang="zh-Hans">字乐</span></h1></div>
-      <nav id="bottom-nav" class="bottom-nav" aria-label="เมนูหลัก"><button class="nav-item" data-tab="learn"><svg class="ic" aria-hidden="true"><use href="#i-learn"/></svg><span>เรียน</span></button><button class="nav-item" data-tab="review"><svg class="ic" aria-hidden="true"><use href="#i-review"/></svg><span>ทบทวน</span><span id="nav-due-badge" class="nav-badge hidden">0</span></button><button class="nav-item" data-tab="lab"><svg class="ic" aria-hidden="true"><use href="#i-lab"/></svg><span>ประกอบคำ</span></button><button class="nav-item" data-tab="library"><svg class="ic" aria-hidden="true"><use href="#i-library"/></svg><span>คลังศัพท์</span></button><button class="nav-item" data-tab="stats"><svg class="ic" aria-hidden="true"><use href="#i-stats"/></svg><span>สถิติ</span></button></nav>
+      <nav id="bottom-nav" class="bottom-nav" aria-label="เมนูหลัก"><button class="nav-item" data-tab="learn"><svg class="ic" aria-hidden="true"><use href="#i-learn"/></svg><span>เรียน</span></button><button class="nav-item" data-tab="review"><svg class="ic" aria-hidden="true"><use href="#i-review"/></svg><span>ทบทวน</span><span id="nav-due-badge" class="nav-badge hidden">0</span></button><button class="nav-item" data-tab="library"><svg class="ic" aria-hidden="true"><use href="#i-library"/></svg><span>คลังศัพท์</span></button><button class="nav-item" data-tab="stats"><svg class="ic" aria-hidden="true"><use href="#i-stats"/></svg><span>ของฉัน</span></button></nav>
       <div class="hud-pills">
         <span class="hud-pill streak" title="วันที่ฝึกต่อเนื่อง"><svg class="ic" aria-hidden="true"><use href="#i-fire"/></svg><span id="hud-streak">0</span></span>
         <span class="hud-pill xp" title="คะแนนสะสม"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg><span id="hud-xp">0</span> XP</span>
@@ -41,7 +42,7 @@
         <button id="btn-theme" class="icon-btn-sm" data-action="toggle-theme" aria-label="โหมดมืด"><svg class="ic" aria-hidden="true"><use href="#i-moon"/></svg></button>
       </div>
     </div></header>
-    <div id="storage-warning" class="hidden" role="alert">บันทึกในเครื่องไม่ได้ โปรดสำรองข้อมูลจากหน้าสถิติก่อนปิดแอป</div>
+    <div id="storage-warning" class="hidden" role="alert">บันทึกในเครื่องไม่ได้ โปรดสำรองข้อมูลจากหน้า “ของฉัน” ก่อนปิดแอป</div>
     <main id="main-content" class="main-content" aria-live="polite"></main>
   </div>
   <!-- Modal Root -->
@@ -56,6 +57,7 @@
   <script src="./js/celebration.js"></script>
   <script src="./js/pictographs.js"></script>
   <script src="./js/pictographs-extra.js"></script>
+  <script src="./js/concept-art.js"></script>
   <script src="./js/visual-engine.js"></script>
   <script src="./js/stroke-writer.js"></script>
   <script src="./js/data/tier1-hsk1.js"></script>
@@ -69,6 +71,7 @@
   <script src="./js/data/stories.js"></script>
   <script src="./js/data/stories-extra.js"></script>
   <script src="./js/data/scenes.js"></script>
+  <script src="./js/data/contexts.js"></script>
   <script src="./js/curriculum.js"></script>
   <script src="./js/srs.js"></script>
   <script src="./js/practice.js"></script>

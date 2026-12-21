@@ -378,6 +378,11 @@ body:has(.modal-sheet){overflow:hidden}
 .pwa-steps-box ol{margin:6px 0 0 18px;padding:0}
 .pwa-steps-box li{margin-bottom:4px}
 
+.review-scope-bar{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 6px}
+.morph-btn{padding:4px 9px;border-radius:999px;background:var(--red-soft);color:var(--red-dark);font-size:12px;font-weight:800;white-space:nowrap}
+.morph-btn:hover{filter:brightness(.96)}
+.eq-chip .eq-ch{font-family:var(--font-zh);font-size:15px;font-weight:800;color:var(--ink);line-height:1.1}
+
 /* Tablet Portrait & Landscape (Samsung Galaxy Tab S9 FE: 712x1138 & 1138x712) */
 .modal-sheet{max-width:620px}
 @media(min-width:680px) and (max-width:1180px){

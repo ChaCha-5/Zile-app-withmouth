@@ -1,15 +1,19 @@
-const CACHE_NAME = 'zile-chinese-v2.5.2';
-const CORE_ASSETS = [
+// Keep each installation atomic and scoped to its own path.
+const PREFIX='zile-chinese:'+self.registration.scope+':';
+const CACHE_NAME=PREFIX+'3.0.0';
+const CORE_ASSETS=[
   "./index.html",
   "./manifest.json",
   "./css/style.css",
   "./css/zile.css",
+  "./css/learning.css",
   "./js/audio.js",
   "./js/voice-practice.js",
   "./js/mouth-animator.js",
   "./js/celebration.js",
   "./js/pictographs.js",
   "./js/pictographs-extra.js",
+  "./js/concept-art.js",
   "./js/visual-engine.js",
   "./js/stroke-writer.js",
   "./js/data/tier1-hsk1.js",
@@ -23,6 +27,7 @@ const CORE_ASSETS = [
   "./js/data/stories.js",
   "./js/data/stories-extra.js",
   "./js/data/scenes.js",
+  "./js/data/contexts.js",
   "./js/curriculum.js",
   "./js/srs.js",
   "./js/practice.js",
@@ -38,73 +43,54 @@ const CORE_ASSETS = [
   "./images/banner-hsk2.svg",
   "./images/banner-hsk3.svg",
   "./images/banner-hsk4.svg",
-  "./images/banner-stories.svg"
+  "./images/banner-stories.svg",
+  "./images/art-hao.jpg",
+  "./images/art-huo.jpg",
+  "./images/art-huoche.jpg",
+  "./images/art-huoshan.jpg",
+  "./images/art-kou.jpg",
+  "./images/art-ren.jpg",
+  "./images/art-sen.jpg",
+  "./images/art-shan.jpg",
+  "./images/art-shui.jpg",
+  "./images/art-shuiguo.jpg",
+  "./images/art-xiu.jpg",
+  "./images/screenshot-phone.png",
+  "./images/screenshot-tablet.png",
+  "./images/unit-1.jpg",
+  "./images/unit-2.jpg",
+  "./images/unit-3.jpg"
 ];
+const files=new Set(CORE_ASSETS.map(path=>new URL(path,self.registration.scope).href));
 
-// Resilient precaching: never reject SW install if a single asset hiccups on mobile/tablet networks
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => Promise.allSettled(CORE_ASSETS.map((url) => cache.add(url).catch(() => null))))
-      .then(() => self.skipWaiting())
-  );
+self.addEventListener('install',event=>{
+  event.waitUntil((async()=>{
+    const cache=await caches.open(CACHE_NAME);
+    await cache.addAll(CORE_ASSETS.map(path=>new Request(new URL(path,self.registration.scope),{cache:'reload'})));
+    await self.skipWaiting();
+  })());
 });
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
+self.addEventListener('activate',event=>{
+  event.waitUntil((async()=>{
+    const keys=await caches.keys();
+    await Promise.all(keys.filter(k=>k.startsWith(PREFIX)&&k!==CACHE_NAME).map(k=>caches.delete(k)));
+    await self.clients.claim();
+  })());
 });
-
-self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-  const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
-
-  // Navigation requests (start_url "./", "./index.html", query strings): network-first with index.html fallback
-  if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put('./index.html', clone));
-          }
-          return res;
-        })
-        .catch(() => caches.match(event.request).then((m) => m || caches.match('./index.html')))
-    );
-    return;
-  }
-
-  // Static visual media: cache-first with background fill
-  if (url.pathname.includes('/images/') || url.pathname.includes('/icons/')) {
-    event.respondWith(
-      caches.match(event.request).then((cached) =>
-        cached || fetch(event.request).then((res) => {
-          if (res && res.status === 200) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(event.request, clone));
-          }
-          return res;
-        })
-      )
-    );
-    return;
-  }
-
-  // App code & stylesheets: network-first so updates land immediately on tablet & phone
-  event.respondWith(
-    fetch(event.request)
-      .then((res) => {
-        if (res && res.status === 200) {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(event.request, clone));
-        }
-        return res;
-      })
-      .catch(() => caches.match(event.request))
-  );
+self.addEventListener('fetch',event=>{
+  const req=event.request;
+  if(req.method!=='GET') return;
+  const u=new URL(req.url);
+  if(u.origin!==self.location.origin) return;
+  u.search='';
+  if(u.href===self.registration.scope) u.pathname+='index.html';
+  if(!files.has(u.href)) return;
+  event.respondWith((async()=>{
+    const cache=await caches.open(CACHE_NAME);
+    const hit=await cache.match(u.href);
+    if(hit) return hit;
+    const res=await fetch(req);
+    if(res.ok) await cache.put(u.href,res.clone()).catch(()=>{});
+    return res;
+  })());
 });

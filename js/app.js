@@ -20,6 +20,7 @@
   let activeTab = 'learn'; // 'learn' | 'review' | 'lab' | 'library' | 'stats'
   let activeSession = null; // lesson | srs-flash | srs-quiz | story
   let activeMouthCtrl = null;
+  let reviewScope = 'auto'; // 'auto' | 'hsk1' | 'hsk2' | 'hsk3' | 'hsk4' | 'weak' | 'stars'
   let swStatus = 'checking';
   let openChapters = new Set();
   let labSlots = [];
@@ -31,13 +32,14 @@
   let atlasLimit = 120;
   let libFilter = 'all';
   let libSearch = '';
-  let libLimit = 90;
+  let libLimit=24;
   let deferredInstallPrompt = null;
   let storyPlayState = { playing: false, lineIdx: -1, stopFlag: false };
 
   if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js')
+        .then(() => navigator.serviceWorker.ready)
         .then(() => {
           swStatus = 'ready';
           if (activeTab === 'stats' && !activeSession && !modalState) renderStatsTab();
@@ -59,7 +61,7 @@
   window.addEventListener('appinstalled', () => {
     deferredInstallPrompt = null;
     if (FX) FX.fireworks(4);
-    showToast('ติดตั้ง ZìLè v2.5 ลงเครื่องสำเร็จแล้ว! 🎆');
+    showToast('ติดตั้ง ZìLè v3.0 ลงเครื่องสำเร็จแล้ว! 🎆');
     if (activeTab === 'stats' && !activeSession && !modalState) renderStatsTab();
   });
 
@@ -112,7 +114,7 @@
   const keys=(C.ALL_ITEMS||C.ITEMS).map(i=>i.id);
   const media=matchMedia('(prefers-color-scheme: dark)');
   const kinds={learn:'เรียนคำศัพท์',apply:'ฝึกใช้คำ',check:'ทดสอบสะสม'};
-  const skillLabels={listen:'ฟัง',meaning:'อ่านความหมาย',thai_to_hanzi:'แปลไทยเป็นจีน',pinyin:'เลือกพินอิน',tones:'วรรณยุกต์',assembly:'ประกอบคำ',match:'จับคู่',cloze:'เติมคำ',recall:'พิมพ์พินอิน',sentence:'เรียงประโยค',visual_pick:'เลือกภาพช่วยจำ',picto_to_hanzi:'ดูภาพทายอักษร',visual_match:'จับคู่ภาพ-อักษร',visual_fusion:'ประกอบภาพเป็นคำ'};
+  const skillLabels={context:'นึกคำในบริบท',listen:'ฟัง',meaning:'อ่านความหมาย',thai_to_hanzi:'แปลไทยเป็นจีน',pinyin:'เลือกพินอิน',tones:'วรรณยุกต์',assembly:'ประกอบคำ',match:'จับคู่',cloze:'เติมคำ',recall:'พิมพ์พินอิน',sentence:'เรียงประโยค',visual_pick:'เลือกภาพช่วยจำ',picto_to_hanzi:'ดูภาพทายอักษร',visual_match:'จับคู่ภาพ-อักษร',visual_fusion:'ประกอบภาพเป็นคำ'};
   function uiPrefs(){
     const {theme,quiet,focusMode}=S.getState().settings;
     document.documentElement.classList.toggle('focus-mode',focusMode);
@@ -151,17 +153,15 @@
         <select class="goal-select" aria-label="เป้าหมายจำนวนข้อต่อวัน" id="daily-goal">${[3,6,12,18,30].map(n=>`<option value="${n}" ${n===goal?'selected':''}>${n} ข้อ</option>`).join('')}</select>
       </div>
       <div class="goal-data"><div class="ring" style="--ratio:${Math.min(100,pct(d.total,goal))}%"><b>${Math.min(100,pct(d.total,goal))}%</b></div>
-        <div><strong>${d.total>=goal?'ถึงเป้าแล้ว!':`${d.total} / ${goal} ข้อ`}</strong><small>${d.total>=goal?'พักได้เลย แล้วเจอกันพรุ่งนี้':d.total?'ค่อย ๆ ฝึกตามจังหวะของคุณ':'เริ่มฝึกข้อแรกของวันนี้'}</small></div>
+        <div><strong>${d.total>=goal?'ถึงเป้าแล้ว!':`${d.total} / ${goal} ข้อ`}</strong><small>${d.total>=goal?'พักได้เลย แล้วเจอกันพรุ่งนี้':d.total?'ค่อย ๆ ฝึกตามจังหวะของคุณ':'พร้อมเริ่มฝึกวันนี้'}</small></div>
       </div>
       <div class="week">${days.map(day=>`<span class="${day.isToday?'now':''} ${day.count?'hit':''}" title="${day.date} · ${day.count} ข้อ">${day.label}<i>${day.count?icons('check'):''}</i></span>`).join('')}</div>
     </section>`;
   }
   function wordHTML(lv){
     const day=Math.floor((Date.now()-new Date().getTimezoneOffset()*60000)/86400000);
-    const art=C.ITEMS.filter(i=>i.artImage && i.levelNum<=(lv?.num||500)+7);
-    const known=C.ITEMS.filter(i=>S.getState().srs[i.id]);
-    const choices=known.length>5 && day%2===0?known:art;
-    const pool=choices.length?choices:lv?.items||C.ITEMS;
+    const known=S.getActivePoolIds().map(C.getItem);
+    const pool=known.length?known:lv?.items||C.ITEMS;
     const word=pool[day%pool.length];
     return `<section class="sidecard daily-word"><div class="row-between"><h3>${icons('card')} คำศัพท์ประจำวัน</h3>
       <button class="icon-btn-sm" data-action="speak" data-text="${esc(word.hanzi)}" aria-label="ฟังเสียงคำศัพท์ประจำวัน">${icons('sound')}</button></div>
@@ -173,20 +173,21 @@
   let chapterInit=false;
   function renderLearnTab(){
     const st=S.getState(),next=getNextRecommendedLevel();
-    const tier=st.activeTier,due=S.getDueItems(keys).length;
+    const now=Date.now();
+    const tier=st.activeTier,due=Object.values(st.srs).filter(c=>c.dueAt<=now).length;
     const isResume=!!st.resume&&st.resume.n===next?.num;
     const chapter=next&&C.CHAPTERS.find(c=>c.id===next.chapterId);
     const chapters=C.CHAPTERS.filter(c=>c.tierId===tier);
     if(!chapterInit && chapters.length){
       openChapters.add(chapter?.tierId===tier?chapter.id:chapters[0].id);chapterInit=true;
     }
-    const heroTitle=!next?'ครบทั้ง 500 เลเวลแล้ว':next.num===1?'ก้าวแรกกับอักษรจีน':next.kind==='learn'?next.title:next.kind==='check'?'เรียงประโยคจีน':next.title;
-    const sub=!next?'กลับมาฝึกคำที่เคยพลาดได้ทุกวัน':next.num===1?'รู้จัก คน ปาก ไฟ ภูเขา แล้วต่อเป็นคำใหม่':
+    const heroTitle=!next?'ครบทั้ง 500 เลเวลแล้ว':next.num===1?'คำจีนชุดแรกของคุณ':next.kind==='learn'?next.title:next.kind==='check'?'เรียงประโยคจีน':next.title;
+    const sub=!next?'กลับมาฝึกคำที่เคยพลาดได้ทุกวัน':next.num===1?'เริ่มจากภาพง่าย ๆ แล้วลองใช้ 6 คำแรก':
       next.kind==='check'?'ทบทวนหลายบท แล้วลองแต่งประโยค':next.items.slice(0,4).map(i=>i.hanzi).join('  ·  ');
     const hero=`<section class="landscape">
-      <div class="mountains" style="background-image:url('${chapter?.banner||'./images/unit-1.jpg'}')"></div>
+      <div class="mountains" style="background-image:url('${chapter?.banner||C.CHAPTERS[0].banner}')"></div>
       <div class="hero-words">
-      <div class="kicker">${next?`${next.tierBadge} <span></span> เลเวล ${next.num} <span></span> ${kinds[next.kind]}`:'恭喜你'}</div>
+      <div class="kicker">${next?.num===1?'บทแรก · ประมาณ 5 นาที':next?`${next.tierBadge} <span></span> เลเวล ${next.num} <span></span> ${kinds[next.kind]}`:'恭喜你'}</div>
       <h2>${esc(heroTitle)}</h2><p>${esc(sub)}</p>
       <button class="btn btn-primary start" ${next?`data-action="start-level" data-level="${next.num}"`:'data-action="go-tab" data-tab="review"'}>${icons('play')}${!next?'ทบทวนคำศัพท์':isResume?'เรียนต่อจากที่ค้าง':next.num===1?'เริ่มเรียน':'เรียนต่อ'}</button></div></section>`;
     const pills=C.TIERS.map(t=>`<button data-action="select-tier" data-tier="${t.id}" aria-pressed="${tier===t.id}">${t.badge}</button>`).join('');
@@ -209,27 +210,63 @@
             <div><b>${esc(l.num===1?'คน ปาก ไฟ และภูเขา':l.title)}</b>
             <small>${l.kind==='check'?`${l.items.length} คำในชุด · 9 ข้อ`:l.items.slice(0,4).map(i=>i.hanzi).join(' · ')}${complete&&st.attempts[l.num]?`　ดีที่สุด ${st.attempts[l.num].best}%`:''}</small></div>
             <span class="status"><span>${status}</span>${icons(complete?'check':locked?'lock':l.kind==='check'?'trophy':'play')}</span></button>`;
-        }).join('')+(bonusList.length?`<div class="bonus-bar"><span>✨ คำเสริม &amp; รากศัพท์ประจำบทนี้ (+${bonusList.length} คำ)</span><div style="display:flex;gap:6px;"><button class="btn btn-soft btn-sm" data-action="chapter-visual-game" data-chapter="${ch.id}">🎨 เล่นเกมภาพ</button><button class="btn btn-outline btn-sm" data-action="go-chapter-lib" data-chapter="${ch.id}">เปิดดู</button></div></div>`:''):''}</section>`;
+        }).join('')+(bonusList.length?`<div class="bonus-bar"><span>✨ คำเสริม &amp; รากศัพท์ประจำบทนี้ (+${bonusList.length} คำ)</span><div style="display:flex;gap:6px;"><button class="btn btn-soft btn-sm" data-action="chapter-visual-game" data-chapter="${ch.id}">ฝึกคำในบท</button><button class="btn btn-outline btn-sm" data-action="go-chapter-lib" data-chapter="${ch.id}">เปิดดู</button></div></div>`:''):''}</section>`;
     }).join('');
-    const tools=`<div class="sidecard shortcuts">
-      ${due?`<button data-action="go-tab" data-tab="review">${icons('review')} ถึงเวลาทบทวน ${due} คำ</button>`:''}
-      <button data-action="start-visual-mode">${icons('pic')} ฝึกด้วยภาพ (Chineasy)</button>
-      <button data-action="open-mouth-trainer">${icons('sound')} รูปปาก &amp; ลิ้น</button>
-      <button data-action="quick">${icons('bolt')} ฝึก ${Math.min(3,due||Object.keys(st.srs).length||3)} คำ</button>
-      <button data-action="open-placement">${icons('trophy')} วัดระดับ</button>
-      <button data-action="open-tone-guide">${icons('tone')} วรรณยุกต์จีน</button></div>`;
-    mainEl.innerHTML=`<div class="dashboard">${hero}<div class="journey">${head}${tier==='stories'?renderStoriesListHTML():path}</div>
-      <aside>${goalHTML()}${tools}${wordHTML(next)}</aside></div>`;
+    const fresh=!st.placedOutThrough&&!st.completedLevels.length&&!st.resume&&!st.turn;
+    const d=S.today(),goal=st.settings.goal;
+    const open=mainEl.querySelector('#course-list')?.open;
+    const toolsOpen=mainEl.querySelector('#extra-tools')?.open;
+    const tools=`<details class="fold" id="extra-tools" ${toolsOpen?'open':''}>
+      <summary>${icons('lab')} ฝึกเพิ่มเติม ${icons('down')}</summary>
+      <div class="shortcuts">
+        <button data-action="go-tab" data-tab="lab">${icons('lab')} ประกอบคำ</button>
+        <button data-action="start-visual-mode">${icons('pic')} เกมภาพ</button>
+        <button data-action="open-mouth-trainer">${icons('sound')} ฝึกออกเสียง</button>
+        <button data-action="open-tone-guide">${icons('tone')} วรรณยุกต์</button>
+        <button data-action="select-tier" data-tier="stories">${icons('learn')} นิทาน</button>
+        <button data-action="open-placement">${icons('trophy')} วัดระดับ</button>
+      </div>${wordHTML(next)}</details>`;
+    mainEl.innerHTML=`<div class="home-flow">
+      ${hero}
+      ${fresh?`<div class="placement-line">มีพื้นฐานอยู่แล้ว <button data-action="open-placement">ลองวัดระดับ</button></div>`:
+        `<div class="today-line"><span>${d.total>=goal?'ถึงเป้าหมายวันนี้แล้ว':'วันนี้ฝึกไปแล้ว'}</span><div class="track"><i style="width:${Math.min(100,pct(d.total,goal))}%"></i></div><b>${d.total} / ${goal} ข้อ</b></div>`}
+      ${st.practice?resumeButton():due?`<button class="continue-strip" data-action="due-only">${icons('review')} ถึงเวลาทบทวน ${due} คำ <span>เริ่มทวน</span></button>`:''}
+      <div class="home-menu">
+        <details class="fold" id="course-list" ${open?'open':''}>
+          <summary>${icons('learn')} เลือกบทเรียน ${icons('down')}</summary>
+          <div class="journey">${head}${tier==='stories'?renderStoriesListHTML():path}</div>
+        </details>
+        ${tools}
+      </div>
+    </div>`;
   }
-  function drill(ids) {
-    if(!ids.length)return;
-    const items=ids.map(id=>C.getItem(id)).filter(Boolean);
-    const questions=Q.build({kind:'review',items:items.slice(0,6)});
-    // Encourage active recall once the learner has already identified a word.
-    let mature=-1;
-    questions.forEach((q,i)=>{if(S.getState().srs[q.item.id]?.reps>0)mature=i;});
-    if(mature>=0)questions[mature]=Q.question('recall',questions[mature].item,items);
-    beginQuiz(questions);
+  function drill(ids,opts={}){
+    if(!ids.length) return showToast('ยังไม่มีคำที่ใช้ฝึกแบบนี้ ลองเปลี่ยนระดับหรือเรียนเพิ่ม');
+    const questions=Q.buildReviewSession(ids.map(id=>C.getItem(id)),{
+      count:opts.count||ids.length,scope:opts.scope||'auto',focus:opts.focus,
+      includeSentence:opts.includeSentence===true
+    });
+    beginQuiz(questions,null,{scope:opts.scope||'auto',isExplorePractice:!!opts.explore});
+  }
+  function sceneNumber(q){
+    return q.scene?C.LEVELS.find(l=>l.scene===q.scene)?.num:null;
+  }
+  function saveRound(s){
+    const index=s.quizIdx+Number(s.answered);
+    if(s.isExplorePractice || s.level) return;
+    if(index===s.quizQuestions.length){S.savePractice(null);return;}
+    S.savePractice({scope:s.scope||'auto',index,ok:s.correctCount,missed:[...new Set(s.missed)],helped:s.helped,
+      list:s.quizQuestions.map(q=>q.scene?{kind:q.kind,n:sceneNumber(q)}:
+        {kind:q.kind,values:q.pairs?q.pairs.map(i=>i.id):[q.item.id]})});
+  }
+  function resumePractice(){
+    const p=S.getState().practice;
+    if(!p) return;
+    const pool=p.list.flatMap(q=>q.values||[]).map(C.getItem);
+    const qs=p.list.map(d=>d.n?Q.sentence(C.getLevel(d.n).scene):
+      restoreQuestion({kind:d.kind,ids:d.values},{items:pool}));
+    if(p.scope.startsWith('hsk')||p.scope==='auto') reviewScope=p.scope;
+    beginQuiz(qs,null,{scope:p.scope,quizIdx:p.index,missed:p.missed.slice(),correctCount:p.ok,helped:p.helped});
   }
 
   function updateHUD() {
@@ -237,8 +274,8 @@
     document.getElementById('hud-streak').textContent = S.getActiveStreak();
     document.getElementById('hud-xp').textContent = st.xp || 0;
 
-    const allIds = (C.ALL_ITEMS || C.ITEMS).map((i) => i.id);
-    const dueCount = S.getDueItems(allIds).length;
+    const now=Date.now();
+    const dueCount = activeSession?0:Object.values(st.srs).reduce((n,c)=>n+Number(c.dueAt<=now),0);
     const badge = document.getElementById('nav-due-badge');
     if (dueCount > 0) {
       badge.textContent='';badge.title='พร้อมทบทวน';
@@ -248,7 +285,7 @@
     }
 
     document.querySelectorAll('.nav-item').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tab === activeTab && !activeSession);
+      btn.classList.toggle('active', btn.dataset.tab === (activeTab==='lab'?'learn':activeTab) && !activeSession);
     });
     document.querySelectorAll('.nav-item').forEach(b=>b.setAttribute('aria-current',b.classList.contains('active')?'page':'false'));
     bottomNav.classList.toggle('hidden', Boolean(activeSession));
@@ -258,7 +295,7 @@
   function renderStudyCardHTML(item, opts = {}) {
     const st = S.getState();
     const opacity = typeof opts.opacity === 'number' ? opts.opacity : st.settings.overlayOpacity;
-    const visualMode = opts.visualMode || 'picto';
+    const visualMode = opts.visualMode || 'concept';
     const showTrace = Boolean(opts.showTrace);
     const traceCharIdx = opts.traceCharIdx || 0;
     const showMouth = Boolean(opts.showMouth);
@@ -269,38 +306,34 @@
     const hanziHTML = C.colorizeHanziHTML(item.hanzi, item.tones, toneColors);
     const hanziChars = W.extractHanziChars(item.hanzi);
 
-    const typePillLabel =
-      item.isExplore
-        ? `🧭 สำรวจต่อยอด · ${item.collectionTitle || 'เลือกเก็บฝึกเอง'}`
-        : item.type === 'idiom'
-        ? `🏮 สำนวนจีน 4 พยางค์ · ${item.tierBadge}`
-        : item.type === 'block'
-        ? `🧱 รากศัพท์ภาพ · ${item.tierBadge}`
-        : `✨ คำประสม · ${item.tierBadge}`;
+    const typePillLabel = item.isExplore ? esc(item.collectionTitle||'สำรวจ') :
+      (item.type==='idiom'?'สำนวน':item.hanzi.length===1?'ตัวอักษร':'คำศัพท์')+' · '+esc(item.tierBadge);
 
-    let visualSection = '';
+    let visualSection = '',visualOptions='';
     if (item.type === 'block') {
       const hasArt = Boolean(item.artImage);
       const hasPicto = P.has(item.hanzi);
-      const hasScene = Boolean(!hasPicto && VIS && VIS.resolveSceneKey(item));
-      const toggleTabs = hasArt
-        ? `
-          <div class="visual-mode-tabs">
-            <button class="visual-mode-btn ${visualMode === 'picto' ? 'active' : ''}" data-action="set-visual-mode" data-mode="picto">🎨 ภาพซ้อนอักษร</button>
-            <button class="visual-mode-btn ${visualMode === 'art' ? 'active' : ''}" data-action="set-visual-mode" data-mode="art">🖼️ ภาพประกอบ</button>
-          </div>
-        `
-        : '';
+      const hasConcept = Boolean(VIS && VIS.hasQuizConcept && VIS.hasQuizConcept(item.hanzi));
+      const hasScene = Boolean(!hasPicto && !hasConcept && VIS && VIS.resolveSceneKey(item));
+      const effMode = (hasArt && visualMode==='concept') ? 'art' : (visualMode === 'art' && !hasArt) ? (hasPicto ? 'picto' : 'concept')
+        : (visualMode === 'concept' && !hasConcept && !hasScene) ? 'picto'
+        : (visualMode === 'picto' && !hasPicto && (hasConcept || hasScene)) ? 'concept'
+        : visualMode;
 
-      if (hasArt && visualMode === 'art') {
+      const modeButtons = [];
+      if (!hasArt && (hasConcept || hasScene)) modeButtons.push(`<button class="visual-mode-btn ${effMode === 'concept' ? 'active' : ''}" data-action="set-visual-mode" data-mode="concept">ภาพช่วยจำ</button>`);
+      if (hasPicto) modeButtons.push(`<button class="visual-mode-btn ${effMode === 'picto' ? 'active' : ''}" data-action="set-visual-mode" data-mode="picto">ซ้อนอักษร</button>`);
+      if (hasArt) modeButtons.push(`<button class="visual-mode-btn ${effMode === 'art' ? 'active' : ''}" data-action="set-visual-mode" data-mode="art">ภาพวาด</button>`);
+      visualOptions = modeButtons.length > 1 ? `<div class="visual-mode-tabs">${modeButtons.join('')}</div>` : '';
+
+      if (hasArt && effMode === 'art') {
         visualSection = `
-          ${toggleTabs}
           <div class="picto-stage" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
             <img class="art-img" src="${esc(item.artImage)}" alt="${esc(item.meaning)}" />
             <div class="art-char-badge">${hanziHTML}</div>
           </div>
         `;
-      } else if (hasScene) {
+      } else if (effMode === 'concept' && (hasConcept || hasScene)) {
         visualSection = `
           <div class="picto-stage" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
             ${VIS.renderPurePicture(item, { size: 210 })}
@@ -309,7 +342,6 @@
         `;
       } else {
         visualSection = `
-          ${toggleTabs}
           <div class="picto-stage" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
             ${P.renderSVG(item.hanzi, { opacity: opacity / 100, size: 210 })}
           </div>
@@ -320,6 +352,7 @@
                   <span>อักษรล้วน</span>
                   <input type="range" min="0" max="100" value="${opacity}" data-action="overlay-slider" aria-label="ปรับความชัดภาพซ้อนอักษร" />
                   <span>ภาพซ้อน</span>
+                  <button type="button" class="morph-btn" data-action="morph-picto" title="เล่นแอนิเมชันแปลงจากภาพเป็นตัวอักษร">✨ แปลงร่าง</button>
                 </div>
               `
               : ''
@@ -329,15 +362,15 @@
     } else {
       const artBlock = item.artImage
         ? `
-          <div class="picto-stage" style="width:190px;height:190px;margin-bottom:10px;" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
+          <div class="picto-stage" style="width:196px;height:196px;margin-bottom:10px;" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
             <img class="art-img" src="${esc(item.artImage)}" alt="${esc(item.meaning)}" />
             <div class="art-char-badge">${hanziHTML}</div>
           </div>
         `
         : VIS && VIS.isStrongPictureItem(item)
         ? `
-          <div class="picto-stage" style="width:184px;height:184px;margin-bottom:10px;" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
-            ${VIS.renderPurePicture(item, { size: 184 })}
+          <div class="picto-stage" style="width:192px;height:192px;margin-bottom:10px;" data-action="speak" data-text="${esc(item.hanzi)}" title="แตะเพื่อฟังเสียง">
+            ${VIS.renderPurePicture(item, { size: 192 })}
             <div class="art-char-badge">${hanziHTML}</div>
           </div>
         `
@@ -347,13 +380,16 @@
         .map((partChar, idx) => {
           const partItem = C.getByHanzi(partChar);
           const partMeaning = partItem ? partItem.meaning.split('/')[0].trim() : '';
-          const miniVisual = P.has(partChar)
-            ? `<div class="eq-mini-svg">${P.renderSVG(partChar, { opacity: 0.85, size: 42 })}</div>`
-            : `<div style="font-family:var(--font-zh);font-size:26px;font-weight:800;line-height:42px;">${esc(partChar)}</div>`;
+          const miniVisual = VIS && VIS.hasQuizConcept && VIS.hasQuizConcept(partChar)
+            ? `<div class="eq-mini-svg">${VIS.renderPurePicture({ hanzi: partChar, meaning: partMeaning }, { size: 46 })}</div>`
+            : P.has(partChar)
+            ? `<div class="eq-mini-svg">${P.renderSVG(partChar, { opacity: 0.85, size: 46 })}</div>`
+            : `<div style="font-family:var(--font-zh);font-size:26px;font-weight:800;line-height:46px;">${esc(partChar)}</div>`;
           const plus = idx < item.parts.length - 1 ? '<span class="eq-plus">+</span>' : '';
           return `
             <button type="button" class="eq-chip" data-action="peek-part" data-hanzi="${esc(partChar)}" title="แตะฟังเสียง ${esc(partChar)}">
               ${miniVisual}
+              <span class="eq-ch" lang="zh-Hans">${esc(partChar)}</span>
               ${partMeaning ? `<span class="eq-meaning">${esc(partMeaning)}</span>` : ''}
             </button>
             ${plus}
@@ -411,7 +447,7 @@
             <div class="example-py">${esc(item.example.pinyin)}</div>
             <div class="example-th">${esc(item.example.th)}</div>
           </div>
-          <button type="button" class="icon-btn-sm" data-action="speak" data-text="${esc(item.example.zh)}" title="ฟังประโยคตัวอย่าง">🔊</button>
+          <button type="button" class="icon-btn-sm" data-action="speak" data-text="${esc(item.example.zh)}" aria-label="ฟังตัวอย่าง">${icons('sound')}</button>
         </div>
       `
       : '';
@@ -441,19 +477,26 @@
         ${thaiRead && item.thaiRead ? `<span class="thai-read-badge">เทียบเสียงไทย: ${esc(item.thaiRead)}</span>` : ''}
         <div class="meaning-big">${esc(item.meaning)}</div>
 
-        <div class="audio-row">
-          <button type="button" class="audio-btn" data-action="speak" data-text="${esc(item.hanzi)}">🔊 ฟังปกติ</button>
-          <button type="button" class="audio-btn slow" data-action="speak-slow" data-text="${esc(item.hanzi)}">🐢 ฟังช้า</button>
-          <button type="button" class="audio-btn mouth ${showMouth ? 'active' : ''}" data-action="toggle-mouth">👄 ${showMouth ? 'ซ่อนปาก/ลิ้น' : 'ปากและลิ้น'}</button>
-          <button type="button" class="audio-btn trace" data-action="toggle-trace">✍️ ${showTrace ? 'ซ่อนเขียน' : 'ลำดับขีด'}</button>
+        <div class="audio-row listen-tools">
+          <button type="button" class="audio-btn" data-action="speak" data-text="${esc(item.hanzi)}">${icons('sound')} ฟังเสียง</button>
+          <button type="button" class="audio-btn slow" data-action="speak-slow" data-text="${esc(item.hanzi)}">ฟังช้า</button>
         </div>
-
-        ${noteBody ? `<div class="story-box"><strong>${noteTitle}</strong>${esc(noteBody)}</div>` : ''}
         ${exHTML}
-        ${showMouth ? '<div id="mouth-animator-mount" style="width:100%;"></div>' : ''}
-        ${V.panel()}
-        ${traceHTML}
-        ${usedInHTML}
+        <details class="fold card-extras" ${showMouth||showTrace||visualMode!=='concept'?'open':''}>
+          <summary>${icons('lab')} เทคนิคจำและฝึกเขียน ${icons('down')}</summary>
+          <div class="fold-body">
+          ${visualOptions}
+          ${noteBody ? `<div class="story-box"><strong>${noteTitle}</strong>${esc(noteBody)}</div>` : ''}
+          <div class="audio-row">
+            <button type="button" class="audio-btn mouth ${showMouth?'active':''}" data-action="toggle-mouth">${showMouth?'ซ่อนรูปปาก':'ดูรูปปาก'}</button>
+            <button type="button" class="audio-btn trace" data-action="toggle-trace">${showTrace?'ซ่อนการเขียน':'ฝึกเขียน'}</button>
+          </div>
+          ${showMouth ? '<div id="mouth-animator-mount" style="width:100%"></div>' : ''}
+          ${V.panel()}
+          ${traceHTML}
+          ${usedInHTML}
+          </div>
+        </details>
       </div>
     `;
   }
@@ -656,6 +699,7 @@
             ? `<div class="feedback-banner ok">🌟 คุณอ่านจบเรื่องนี้เรียบร้อยแล้ว!</div>`
             : ''
         }
+        ${sess.completed && story.vocab?.some(h=>C.getByHanzi(h))?'<button class="btn btn-jade btn-block" data-action="story-drill">ทวนคำจากเรื่องนี้และเก็บเข้าคิว</button>':''}
         <button class="btn btn-soft btn-block" data-action="exit-session">กลับหน้ารวมนิทาน</button>
       </div>
     `;
@@ -684,16 +728,16 @@
       successes:sess.correctCount, missed:sess.missed.slice(), earned:sess.correctCount*3
     };
   }
-  function beginQuiz(questions,level=null){
-    if(!questions.length)return;
+  function beginQuiz(questions,level=null,options={}){
+    if(!questions.length)return showToast('ยังไม่มีคำในชุดนี้ ลองเลือกหมวดอื่น');
     stopStoryPlayback();W.destroy();if(M)M.destroy();activeMouthCtrl=null;
     const resume=S.getState().resume;
     const idx=resume?.n===level?.num && level?resume.card:0;
     const teach=level?.kind==='learn'&&idx<level.items.length;
     activeSession={
       mode:level?'lesson':'srs-quiz',level,phase:teach?'teach':'quiz',teachIdx:idx,teachCards:level?.kind==='learn'?[...level.blocks,...level.compounds]:[],
-      visualMode:'picto',opacity:S.getState().settings.overlayOpacity,showTrace:false,traceCharIdx:0,showMouth:false,mouthSylIdx:0,quizIdx:0,
-      quizQuestions:questions,answered:false,selectedOptId:null,isCorrect:false,correctCount:0,totalScored:questions.length,missed:[],xpStart:S.getState().xp
+      visualMode:'concept',opacity:S.getState().settings.overlayOpacity,showTrace:false,traceCharIdx:0,showMouth:false,mouthSylIdx:0,quizIdx:0,
+      quizQuestions:questions,answered:false,selectedOptId:null,isCorrect:false,correctCount:0,totalScored:questions.length,missed:[],xpStart:S.getState().xp,helped:0,...options
     };
     if(level){
       S.setActiveTier(level.tierId);openChapters.add(level.chapterId);
@@ -703,6 +747,7 @@
         Object.assign(activeSession,{quizQuestions:questions,quizIdx:r.index,correctCount:r.successes,missed:r.missed.slice(),xpStart:S.getState().xp-r.earned});
       }else S.bookmark(level.num,teach?idx:6);
     }
+    if(!level)saveRound(activeSession);
     render();top();
     if(teach)playLater(activeSession.teachCards[idx].hanzi);
     else if(questions[activeSession.quizIdx].kind==='listen')playLater(questions[activeSession.quizIdx].item.hanzi);
@@ -721,19 +766,15 @@
       <div class="seal-done">${icons(passed?'trophy':'review')}</div>
       <h2>${passed?`ผ่านเลเวล ${lv.num} แล้ว!`:'อีกนิดเดียว ลองใหม่ได้เลย'}</h2>
       <p>${kinds[lv.kind]} · ตอบถูก ${sess.correctCount} จาก ${sess.totalScored} ข้อ</p>
-      <div class="srs-summary-grid">
-        <div class="stat-mini"><div class="val">${acc}%</div><div class="lbl">ความแม่นยำ</div></div>
-        <div class="stat-mini"><div class="val">+${S.getState().xp-sess.xpStart}</div><div class="lbl">XP ที่ได้</div></div>
-        <div class="stat-mini"><div class="val">${S.getState().attempts[lv.num].best}%</div><div class="lbl">ดีที่สุด</div></div>
-      </div>
+
       ${missed.length?`<div class="error-list">คำที่ควรฝึกอีกครั้ง · แตะเพื่อดูการ์ด<div>${missed.map(id=>`<button class="hanzi-chip" data-action="open-detail" data-id="${id}">${C.getItem(id).hanzi}</button>`).join('')}</div></div>`:''}
       ${sess.sentenceMiss?`<div class="story-box">${esc(lv.scene.parts.join(''))}<br>${esc(lv.scene.tip)}</div>`:''}
       <p>${passed?(missed.length?'บันทึกคำที่พลาดไว้ในหน้าทบทวนแล้ว':'ฝึกครบแล้ว พักที่นี่ได้เลย'):'ผ่านที่ 80% · กลับมาฝึกเมื่อพร้อมได้เสมอ'}</p>
       <div class="stack">
-        ${missed.length?`<button class="btn btn-jade" data-action="missed-only">ฝึกซ้ำเฉพาะ ${missed.length} คำที่พลาด</button>`:''}
+        ${missed.length?`<button class="btn btn-soft" data-action="missed-only">ฝึกซ้ำเฉพาะ ${missed.length} คำที่พลาด</button>`:''}
         ${next?`<button class="btn btn-primary" data-action="start-level" data-level="${next.num}">เลเวล ${next.num} · ${kinds[next.kind]}</button>`:''}
-        <button class="btn ${passed?'btn-soft':'btn-primary'}" data-action="start-level" data-level="${lv.num}">ฝึกเลเวลนี้อีกครั้ง</button>
-        <button class="btn btn-soft" data-action="exit-session">พักก่อน กลับหน้าเรียน</button>
+        ${passed?'':`<button class="btn btn-primary" data-action="start-level" data-level="${lv.num}">ลองอีกครั้ง</button>`}
+        <button class="btn text-only" data-action="exit-session">กลับหน้าเรียน</button>
       </div>
     </section></div>`;
   }
@@ -748,16 +789,20 @@
     const results=(q.kind==='match'||q.kind==='visual_match')?q.pairs.map(it=>({id:it.id,ok:!q.missed.includes(it.id)})):[{id:q.item.id,ok}];
     for(const r of results)if(!r.ok && r.id)sess.missed.push(r.id);
     if(q.kind==='sentence'&&!ok)sess.sentenceMiss=true;
-    // Explore Vault visual play stays pressure-free: never auto-adds Explore words to SRS unless learner taps "+ เก็บเข้าคิวทบทวน"
-    if(!sess.isExplorePractice){
-      S.grade(q.kind,results,Boolean(q.showHint));
-    }else if(ok){
-      S.addXP(2);
-    }
-    if(sess.level){
-      if(sess.quizIdx+1===sess.totalScored)S.finish(sess.level.num,pct(sess.correctCount,sess.totalScored));
-      else S.bookmark(sess.level.num,6,quizProgress(sess));
-    }
+    // Explore Vault visual play stays pressure-free: never auto-adds Explore words to SRS unless learner taps "+ เพิ่มเข้าคิวทบทวน"
+    S.transaction(()=>{
+      if(!sess.isExplorePractice){
+        if(q.showHint)sess.helped++;
+        S.grade(q.kind,results,Boolean(q.showHint),sceneNumber(q));
+        if(!sess.level) saveRound(sess);
+      }else if(ok){
+        S.addXP(2);
+      }
+      if(sess.level){
+        if(sess.quizIdx+1===sess.totalScored)S.finish(sess.level.num,pct(sess.correctCount,sess.totalScored));
+        else S.bookmark(sess.level.num,6,quizProgress(sess));
+      }
+    });
     A.playSfx(ok?'correct':'wrong');
     if(ok && FX){
       FX.sparkle(coords?.x, coords?.y);
@@ -782,7 +827,7 @@
   }
   document.addEventListener('zile-audio-error',()=>{
     if(storyPlayState.playing){stopStoryPlayback();render();}
-    skipAudio();showToast('เล่นเสียงไม่ได้ ลองเลือกเสียงจีนในหน้าสถิติ หรือฝึกแบบอ่าน');
+    skipAudio();showToast('เล่นเสียงไม่ได้ ลองเลือกเสียงจีนในหน้า “ของฉัน” หรือฝึกแบบอ่าน');
   });
   function applicationHTML(q,sess){
     const it=q.item,done=sess.answered;
@@ -793,10 +838,12 @@
       return prompt('เติมคำในบริบท','เลือกคำที่เติมในช่องว่างแล้วตรงกับคำแปล',`<div class="cn-line" lang="zh-Hans">${sentence}</div>${esc(it.example.th)}`)+
         `<div class="quiz-options">${q.options.map(x=>`<button class="quiz-opt ${done?(x.id===it.id?'correct':sess.selectedOptId===x.id?'wrong':''):''}" data-action="quiz-pick" data-id="${x.id}" ${done?'disabled':''}><span class="opt-zh">${x.hanzi}</span></button>`).join('')}</div>`;
     }
-    if(q.kind==='recall'){
-      return prompt('ลองนึกโดยไม่ดูตัวเลือก','พิมพ์พินอินพร้อมวรรณยุกต์',`<div class="cn-line">${it.hanzi}</div>${esc(it.meaning)}`)+
+    if(q.kind==='recall'||q.kind==='context'){
+      const context=q.kind==='context';
+      const stimulus=context?`<div class="cn-line" lang="zh-Hans">${esc(it.example.zh).replaceAll(it.hanzi,'<span class="gap-word">　　</span>')}</div>${esc(it.example.th)}<div class="context-key">คำเป้าหมาย · ${esc(it.meaning)} (${it.tones.length} พยางค์)</div>`:`<div class="cn-line" lang="zh-Hans">${it.hanzi}</div>${esc(it.meaning)}`;
+      return prompt('ลองนึกโดยไม่ดูตัวเลือก',context?'เติมคำด้วยอักษรจีนหรือพินอินพร้อมเสียง':'พิมพ์พินอินพร้อมวรรณยุกต์',stimulus)+
         `<p>พิมพ์ mā หรือ ma1 ก็ได้ ใส่เลขทุกพยางค์ · เสียงเบาใช้ 5 และ ü ใช้ v</p>
-        <form id="recall-form" class="stack"><input autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" aria-label="พินอินพร้อมวรรณยุกต์" id="recall-entry" class="search-input" value="${esc(q.text||'')}" ${done?'disabled':''}>
+        <form id="recall-form" class="stack"><input autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" aria-label="${context?'คำจีนหรือพินอิน':'พินอินพร้อมวรรณยุกต์'}" id="recall-entry" class="search-input" value="${esc(q.text||'')}" ${done?'disabled':''}>
         ${done?'':'<button class="btn btn-primary" type="submit">ตรวจคำตอบ</button><button type="button" class="btn btn-soft" data-action="forgot">ยังจำไม่ได้ ดูเฉลย</button>'}</form>`;
     }
     const tones=q.kind==='tones',answer=tones?it.tones:it.parts;
@@ -816,8 +863,13 @@
     const it=q.item,ex=it.example;
     const line=q.kind==='sentence'?q.scene.tip:q.kind==='tones'||q.kind==='recall'?`${it.pinyin} · ${Q.numbered(it)} · เสียง ${it.tones.join('–')}`:
       q.kind==='assembly'||q.kind==='visual_fusion'?`${(it.parts||[]).join(' + ')} = ${it.hanzi} · ${it.note||''}`:
-      q.kind==='cloze'?`${ex.zh} · ${ex.pinyin}`:!correct?it.note:'';
-    return line?`<div class="explain">${esc(line)}</div>`:'';
+      q.kind==='cloze'||q.kind==='context'?`${ex.zh} · ${ex.pinyin}`:
+      (q.kind==='visual_pick'||q.kind==='picto_to_hanzi'||!correct)?it.note:'';
+    const picked=C.getItem(activeSession.selectedOptId);
+    const wrong=!correct && picked && picked.id!==it.id?`<div class="contrast">คุณเลือก <b lang="zh-Hans">${esc(picked.hanzi)}</b> · ${esc(picked.pinyin)} · ${esc(picked.meaning)}</div>`:'';
+    const example=ex && !['context','cloze'].includes(q.kind) && !correct?`<div class="review-example"><strong lang="zh-Hans">${esc(ex.zh)}</strong><small>${esc(ex.pinyin)}</small>${esc(ex.th)}</div>`:'';
+    return wrong+(line?`<div class="explain">${esc(line)}</div>`:'')+example+
+      (it.id?`<div class="feedback-tools"><button data-action="open-detail" data-id="${it.id}">${icons('card')} ดูตัวอย่างและฝึกอ่าน</button><button class="bookmark" data-action="star" data-id="${it.id}" aria-label="ติดดาว" aria-pressed="${S.getState().stars.includes(it.id)}">${icons('star')}</button></div>`:'');
   }
 
   function renderLessonSession() {
@@ -871,7 +923,7 @@
     const pct = Math.round(((offset + sess.quizIdx + 1) / (offset + total)) * 100);
 
     let bodyHTML = '';
-    if (['cloze','tones','recall','sentence'].includes(q.kind)) bodyHTML=applicationHTML(q,sess);
+    if (['context','cloze','tones','recall','sentence'].includes(q.kind)) bodyHTML=applicationHTML(q,sess);
     else if (q.kind === 'visual_pick') {
       const optsHTML = q.options.map((opt) => {
         let cls = '';
@@ -888,12 +940,12 @@
       }).join('');
 
       bodyHTML = `
-        <span class="quiz-prompt-badge">🖼️ เลือกภาพช่วยจำ (Chineasy Mode)</span>
+        <span class="quiz-prompt-badge">เลือกภาพช่วยจำ</span>
         <h3 class="quiz-question-title">ภาพไหนตรงกับคำนี้?</h3>
         <div class="quiz-stimulus">
           <div class="quiz-big-char" style="font-size:${q.item.hanzi.length >= 4 ? 42 : 56}px;">${C.colorizeHanziHTML(q.item.hanzi, q.item.tones, st.settings.showToneColors)}</div>
           <div style="font-weight:800;font-size:17px;margin:4px 0 8px;">${C.colorizePinyinHTML(q.item.pinyin, q.item.tones, st.settings.showToneColors)}</div>
-          <button class="btn btn-soft btn-sm" data-action="speak" data-text="${esc(q.item.hanzi)}">🔊 ฟังเสียง</button>
+          <button class="btn btn-soft btn-sm" data-action="speak" data-text="${esc(q.item.hanzi)}">ฟังเสียง</button>
         </div>
         <div class="visual-grid">${optsHTML}</div>
       `;
@@ -982,8 +1034,8 @@
         <h3 class="quiz-question-title">ฟังเสียงภาษาจีนแล้วเลือกคำที่ถูกต้อง</h3>
         <div class="quiz-stimulus">
           <div style="display:flex;gap:10px;">
-            <button class="btn btn-primary" data-action="speak" data-text="${esc(q.item.hanzi)}">🔊 ฟังเสียงอีกครั้ง</button>
-            <button class="btn btn-soft" data-action="speak-slow" data-text="${esc(q.item.hanzi)}">🐢 ช้าๆ</button>
+            <button class="btn btn-primary" data-action="speak" data-text="${esc(q.item.hanzi)}">ฟังอีกครั้ง</button>
+            <button class="btn btn-soft" data-action="speak-slow" data-text="${esc(q.item.hanzi)}">ฟังช้า</button>
           </div>
           ${sess.answered ? `<div style="margin-top:10px;font-weight:800;font-size:18px;">${C.colorizePinyinHTML(q.item.pinyin, q.item.tones, st.settings.showToneColors)}</div>` : ''}
         </div>
@@ -1000,8 +1052,8 @@
         return `<button class="quiz-opt ${cls}" data-action="quiz-pick" data-id="${esc(opt.id)}" ${sess.answered ? 'disabled' : ''}><span class="opt-th">${esc(opt.meaning)}</span></button>`;
       }).join('');
 
-      const stimVisual = q.showHint && P.has(q.item.hanzi)
-        ? P.renderSVG(q.item.hanzi, { opacity: 0.9, size: 150 })
+      const stimVisual = q.showHint && VIS && VIS.isStrongPictureItem(q.item)
+        ? VIS.renderPurePicture(q.item, { size: 156 })
         : `<div class="quiz-big-char" style="font-size:${q.item.hanzi.length >= 4 ? 44 : 58}px;">${C.colorizeHanziHTML(q.item.hanzi, q.item.tones, st.settings.showToneColors)}</div>`;
 
       bodyHTML = `
@@ -1010,8 +1062,8 @@
         <div class="quiz-stimulus">
           ${stimVisual}
           <div style="display:flex;gap:8px;margin-top:8px;">
-            <button class="btn btn-soft btn-sm" data-action="speak" data-text="${esc(q.item.hanzi)}">🔊 ฟังเสียง</button>
-            ${P.has(q.item.hanzi) && !q.showHint && !sess.answered ? `<button class="btn btn-soft btn-sm" data-action="quiz-hint">💡 ดูภาพช่วยจำ</button>` : ''}
+            <button class="btn btn-soft btn-sm" data-action="speak" data-text="${esc(q.item.hanzi)}">ฟังเสียง</button>
+            ${VIS && VIS.isStrongPictureItem(q.item) && !q.showHint && !sess.answered ? `<button class="btn btn-soft btn-sm" data-action="quiz-hint">ดูภาพช่วยจำ</button>` : ''}
           </div>
         </div>
         <div class="quiz-options single-col">${optsHTML}</div>
@@ -1110,7 +1162,7 @@
       const msg = (q.kind === 'match' || q.kind === 'visual_match')
         ? (sess.isCorrect?'จับคู่ถูกครบทุกคำ':'ครบทุกคู่แล้ว ลองจำคำเหล่านี้อีกครั้ง')
         : sess.isCorrect
-        ? `✅ ถูกต้อง! ${infoItem.hanzi} (${infoItem.pinyin}) = ${infoItem.meaning}`
+        ? `ถูกต้อง · ${infoItem.hanzi} (${infoItem.pinyin}) = ${infoItem.meaning}`
         : `คำตอบคือ ${infoItem.hanzi} (${infoItem.pinyin}) = ${infoItem.meaning}`;
 
       feedbackHTML = `
@@ -1137,46 +1189,105 @@
     `;
   }
 
+  function reviewScopeNow(){
+    return activeTab==='review'?reviewScope:'auto';
+  }
+  function suggestion(){
+    const candidates=Object.entries(Q.recentRates())
+      .filter(([k,r])=>r.total>=3 && r.ok/r.total<0.85 && !k.includes('match') && k!=='sentence' &&
+        !(k==='listen' && S.getState().settings.quiet))
+      .sort(([,a],[,b])=>a.ok/a.total-b.ok/b.total);
+    return candidates[0];
+  }
+  function resumeButton(){
+    const p=S.getState().practice;
+    return p?`<button class="continue-strip" data-action="resume-practice">${icons('play')} ทำชุดที่ค้างต่อ <span>ข้อ ${p.index+1} / ${p.list.length}</span></button>`:'';
+  }
   function renderReviewTab(){
-    const due=S.getDueItems(keys),learned=S.getLearnedItems(keys),st=S.getState();
-    const next=learned.map(k=>st.srs[k].dueAt).filter(t=>t>Date.now()).sort((a,b)=>a-b)[0];
-    const date=next?new Date(next).toLocaleString('th-TH',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
-    mainEl.innerHTML=`<div class="section-header"><h2>ทบทวน</h2><button class="btn btn-soft btn-sm" data-action="open-tone-guide">${icons('tone')} วรรณยุกต์</button></div>
-    <section class="card review-main">
-      <h3>${due.length?'ทบทวนทีละนิด':learned.length?'ตอนนี้พักได้เลย':'ลองทบทวนคำแรก'}</h3>
-      <p>${due.length?`ถึงเวลาแล้ว ${due.length} คำ · เริ่มแค่ ${Math.min(due.length,3)} คำก็พอ`:next?`รอบถัดไป ${date} น. ถ้าอยากฝึกเพิ่ม เลือกชุดสั้นได้เลย`:'เริ่มจากบัตรคำง่าย ๆ แล้วนึกคำตอบก่อนเปิดดูเฉลย'}</p>
-      <button class="btn btn-primary" data-action="quick">${icons('play')} ${learned.length?'ฝึกชุดสั้น':'ลองบัตรคำ 3 ใบ'}</button>
-    </section>
-    ${reviewExtras()}
-    ${learned.length?`<section class="card"><h3>เลือกวิธีฝึกเอง</h3><div class="stack">
-      <button class="btn btn-primary" data-action="start-visual-mode">🎨 แบบฝึกเลือกภาพ Chineasy (6 ข้อ)</button>
-      <button class="btn btn-soft" data-action="start-srs-flash" data-mode="hanzi">บัตรคำจากอักษร</button>
-      <button class="btn btn-soft" data-action="start-srs-flash" data-mode="audio">${icons('sound')} บัตรคำจากเสียง</button>
-      <button class="btn btn-jade" data-action="start-srs-quiz">แบบฝึกผสม · ${Math.min(learned.length,6)} ข้อ</button>
-      </div></section>`:`<section class="card"><h3>ลองโหมดฝึกด้วยภาพทันที</h3><div class="stack"><button class="btn btn-primary" data-action="start-visual-mode">🎨 แบบฝึกเลือกภาพ Chineasy (6 ข้อ)</button></div></section>`}
-      <details class="card info"><summary>แอปนัดทบทวนอย่างไร</summary><p>เมื่อจำไม่ได้ แอปจะนัดใหม่ใน 10 นาที เมื่อจำได้ จะปรับระยะตามความยาก ประวัติ และเวลาที่ผ่านไปของคำนั้น ฝึกก่อนกำหนดได้โดยไม่เลื่อนนัดเมื่อทำถูก</p>
-      <p>คิวนี้ใช้แบบจำลอง FSRS-4.5 และตั้งเป้าให้จำได้ 90% ตามการประมาณของแบบจำลอง คุณพักได้ตามสะดวกหากพลาดวันนัด</p></details>`;
+    const customOpen=mainEl.querySelector('#custom-review')?.open;
+    const st=S.getState(),scope=reviewScope, pool=S.getActivePoolIds(scope), due=S.getDueItems(pool);
+    const frontier=S.getFrontierLevel(), target=getNextRecommendedLevel();
+    const upcoming=pool.map(id=>st.srs[id]?.dueAt).filter(t=>t>Date.now()).sort((a,b)=>a-b)[0];
+    const date=upcoming?new Date(upcoming).toLocaleString('th-TH',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+    const auto=scope==='auto', starter=auto&&!st.completedLevels.length&&!st.placedOutThrough&&!st.resume&&!st.turn;
+    const focus=suggestion();
+    const recommended=focus && !['tones','context','cloze'].includes(focus[0]) && pool.some(id=>Q.allowed(C.getItem(id),focus[0]));
+    const mode=(action,icon,name,caption,attrs='')=>`<button class="mode" data-action="${action}" ${attrs}>
+      <i>${icons(icon)}</i><span><b>${name}</b><small>${caption}</small></span>${icons('down')}</button>`;
+    const scopeName=auto?'ตามที่เรียน':C.TIERS.find(t=>t.id===scope)?.badge;
+    const eligible=pool.filter(id=>VIS.isStrongPictureItem(C.getItem(id))).length;
+    const mixCount=S.buildReviewQueue({count:8,scope}).length;
+    const count=Math.min(8,due.length||mixCount);
+    const waiting=pool.filter(id=>st.srs[id]?.relearning && st.srs[id].dueAt>Date.now()).length;
+    const hint=auto?`เลือกจาก ${pool.length} คำ · เลเวล ${frontier}`:`${scopeName} ทั้งระดับ · รวมคำที่ยังไม่เรียน`;
+    const resume=st.practice;
+    mainEl.innerHTML=`<div class="section-header"><h2>ทบทวน</h2></div>
+      <section class="review-hero">
+        <div class="review-art" aria-hidden="true"><i></i><i></i><i lang="zh-Hans">复<small>fù</small></i></div>
+        <div class="eyebrow">${icons('calendar')} ${resume?'บันทึกไว้แล้ว':due.length?'ถึงนัดวันนี้':date?'นัดต่อไป '+date+' น.':'ชุดแนะนำ'}</div>
+        <h2>${resume?'ทำต่อจากที่ค้างไว้':due.length?`ทวน ${due.length} คำที่ถึงนัด`:starter?'ลองทบทวนชุดแรก':waiting===pool.length?'รอทวนอีกครั้ง':'ฝึกให้จำได้ขึ้นใจ'}</h2>
+        <p>${resume?`ทำไปแล้ว ${st.practice.index} จาก ${st.practice.list.length} ข้อ`:starter?'ลองฝึกจาก 6 คำแรกของบทเรียน':hint}</p>
+        <div class="btn-group">
+          ${resume?`<button class="btn btn-jade" data-action="resume-practice">${icons('play')} ทำข้อต่อไป</button>`:
+            `<button class="btn btn-jade" data-action="${due.length?'due-only':'start-srs-quiz'}">${icons('play')} เริ่มทบทวน · ${count} ข้อ</button>`}
+        </div>
+      </section>
+      ${starter?`<div class="placement-line">ยังไม่รู้จักคำเหล่านี้ <button data-action="start-level" data-level="1">เริ่มจากบทแรก</button></div>`:''}
+      ${!starter && target && !due.length && pool.length<=10 && !resume?`<div class="placement-line">อยากเพิ่มคำใหม่ <button data-action="start-level" data-level="${target.num}">เรียนต่อเลเวล ${target.num}</button></div>`:''}
+      <div class="home-menu review-menu">
+      <details id="custom-review" class="fold" ${customOpen?'open':''}>
+        <summary>${icons('lab')} เลือกชุดฝึกเอง ${icons('down')}</summary>
+        <div class="fold-body">
+        <div class="scope-tabs" role="group" aria-label="เลือกคลังคำ">
+          ${[{id:'auto',badge:'ตามที่เรียน'},...C.TIERS].map(t=>`<button aria-pressed="${scope===t.id}" data-action="review-scope" data-scope="${t.id}">${t.badge}</button>`).join('')}
+        </div>
+        <p>${hint}</p>
+        ${st.practice?'<p>เริ่มชุดใหม่จะแทนที่ชุดทบทวนที่ค้างไว้</p>':''}
+        <section class="mode-list">
+          ${mode('start-srs-quiz','review','ชุดผสม',mixCount+' ข้อ')}
+          ${mode('quick','bolt','ชุดสั้น',Math.min(5,mixCount)+' ข้อ')}
+          ${recommended?mode('focus-skill','goal',skillLabels[focus[0]],`แนะนำจากผลล่าสุด · ถูก ${focus[1].ok}/${focus[1].total} ข้อ`,`data-kind="${focus[0]}"`):''}
+          ${mode('focus-skill','tone','วรรณยุกต์','เลือกเสียงทีละพยางค์','data-kind="tones"')}
+          ${mode('focus-skill','learn','เติมคำในประโยค','อ่านแล้วเลือกคำจีน','data-kind="cloze"')}
+          ${mode('focus-skill','lab','ลองนึกคำเอง','พิมพ์คำจีนหรือพินอิน','data-kind="context"')}
+          ${eligible?mode('start-visual-mode','pic','เกมภาพช่วยจำ',`มีภาพให้ฝึก ${eligible} คำ`):''}
+          ${mode('start-srs-flash','card','บัตรคำ','เปิดเฉลยแล้วประเมินตัวเอง','data-mode="hanzi"')}
+          ${mode('start-srs-flash','sound','บัตรคำจากเสียง','ฟังแล้วนึกถึงคำและความหมาย','data-mode="audio"')}
+        </section>
+        </div>
+      </details>
+      ${st.stars.length||getWeak().length?`<details class="fold"><summary>${icons('star')} คำที่พลาดและคำติดดาว ${icons('down')}</summary>${reviewExtras()}</details>`:''}
+      <details class="fold"><summary>${icons('calendar')} แอปเลือกคำอย่างไร ${icons('down')}</summary>
+        <div class="fold-body">
+        <p>ชุดผสมสลับคำที่ถึงนัด คำจากบทล่าสุด และคำเก่าที่ห่างไปนาน เมื่อคลังคำยังเล็ก แอปจะสลับวิธีถามคำเดิม ลองเรียนบทถัดไปเพื่อเพิ่มคำใหม่</p>
+        <p>คำที่ลืมจะกลับมาใน 10 นาที ตอบถูกก่อนถึงนัดจะยังคงนัดเดิม เมื่อถึงนัดแล้วตอบได้เอง ช่วงห่างจะค่อย ๆ ยาวขึ้น</p>
+        <p>เลือก HSK เพื่อฝึกทั้งระดับได้ คำที่ตอบจะเข้าคิวของคุณ ส่วนการฝึกในหมวดสำรวจจะเก็บคำเมื่อเลือกเพิ่มเองเท่านั้น</p>
+        </div></details>
+      </div>`;
   }
   function quick(){
-    const due=S.getDueItems(keys),learned=S.getLearnedItems(keys);
-    if(!learned.length)return startSrsFlash('hanzi',C.getLevel(1).items.slice(0,3).map(i=>i.id));
-    drill((due.length?due:[...new Set([...getWeak(),...shuffle(learned)])]).slice(0,3));
+    const scope=reviewScopeNow();
+    drill(S.buildReviewQueue({count:5,scope}),{count:5,scope,includeSentence:false});
   }
-  function startSrsQuiz(){
-    const due=S.getDueItems(keys),learned=S.getLearnedItems(keys);
-    drill([...new Set([...due,...shuffle(learned)])].slice(0,6));
+  function startSrsQuiz(dueOnly=false){
+    const scope=reviewScopeNow();
+    const ids=S.buildReviewQueue({count:8,scope,dueOnly});
+    if(!ids.length){render();return showToast('ยังไม่มีคำถึงนัดในชุดนี้');}
+    // Reserve optional extra items for matching without diluting the main queue.
+    if(!dueOnly && ids.length===8){
+      const spare=S.buildReviewQueue({count:3,scope,filter:i=>!ids.includes(i.id)});
+      if(spare.length===3) ids.push(...spare);
+    }
+    drill(ids,{count:8,scope,includeSentence:!dueOnly});
   }
 
   function startSrsFlash(promptMode = 'hanzi', customIds = null) {
-    const allIds = C.ITEMS.map((i) => i.id);
     let queueIds = customIds;
     if (!queueIds) {
-      const due = S.getDueItems(allIds);
-      const learned = S.getLearnedItems(allIds);
-      queueIds = due.length > 0 ? due.slice(0, 20) : shuffle(learned).slice(0, 15);
+      queueIds = S.buildReviewQueue({ count: 12, scope: reviewScope });
     }
-    if (!queueIds.length) return;
-    if(S.getState().settings.quiet)promptMode='hanzi';
+    if (!queueIds.length) return showToast('ยังไม่มีคำศัพท์ในหมวดนี้ ลองเปลี่ยนขอบเขตหรือเริ่มเรียนเลเวลแรกครับ');
+    if (S.getState().settings.quiet) promptMode = 'hanzi';
     A.stop();
 
     activeSession = {
@@ -1186,14 +1297,14 @@
       doneCount: 0,
       totalInitial: queueIds.length,
       revealed: false,
-      visualMode: 'picto',
+      visualMode: 'concept',
       opacity: S.getState().settings.overlayOpacity,
       showTrace: false,
       traceCharIdx: 0,
       showMouth: false,
       mouthSylIdx: 0
     };
-    render();top();
+    render(); top();
     if (promptMode === 'audio') {
       const first = C.getItem(activeSession.queue[0]);
       if (first) playLater(first.hanzi);
@@ -1209,7 +1320,8 @@
             <div class="celebration-emoji">🌟</div>
             <h2 style="margin:0 0 6px;">ทบทวนครบทุกใบแล้ว!</h2>
             <p style="margin:0 0 18px;color:var(--ink-muted);">ฝึกไป ${sess.doneCount} คำ พักได้เลย แล้วค่อยกลับมาเมื่อพร้อม</p>
-            <button class="btn btn-primary btn-block" data-action="exit-session">พักก่อน</button>
+            <button class="btn btn-jade btn-block" data-action="finish-to-review">กลับไปเลือกชุดทบทวน</button>
+            <button class="btn btn-soft btn-block" data-action="exit-session">พักก่อน</button>
           </div>
         </div>
       `;
@@ -1225,15 +1337,15 @@
           <div style="font-size:56px;margin:12px 0;">🎧</div>
           <p style="color:var(--ink-muted);margin:0 0 14px;font-weight:700;">ฟังเสียงแล้วนึกภาพอักษรและความหมายในใจ</p>
           <div class="audio-row">
-            <button class="btn btn-primary" data-action="speak" data-text="${esc(item.hanzi)}">🔊 ฟังเสียง</button>
-            <button class="btn btn-soft" data-action="speak-slow" data-text="${esc(item.hanzi)}">🐢 ช้าๆ</button>
+            <button class="btn btn-primary" data-action="speak" data-text="${esc(item.hanzi)}">ฟังเสียง</button>
+            <button class="btn btn-soft" data-action="speak-slow" data-text="${esc(item.hanzi)}">ฟังช้า</button>
           </div>
         `
         : `
           <div style="font-family:var(--font-zh);font-size:${item.hanzi.length >= 4 ? 54 : 78}px;font-weight:800;line-height:1.15;margin:20px 0 10px;">
             ${esc(item.hanzi)}
           </div>
-          <button class="btn btn-soft btn-sm" data-action="speak" data-text="${esc(item.hanzi)}">🔊 ฟังเสียงช่วยจำ</button>
+          <button class="btn btn-soft btn-sm" data-action="speak" data-text="${esc(item.hanzi)}">ฟังเสียงช่วยจำ</button>
           <p style="color:var(--ink-light);font-size:13.5px;margin:16px 0 0;">นึกพินอินและความหมายในใจ แล้วเปิดดูเฉลย</p>
         `;
 
@@ -1285,31 +1397,37 @@
     if (sess.showTrace) mountActiveStrokeWriter(item, sess.traceCharIdx);
   }
 
-  function renderSrsQuizDone() {
-    const sess = activeSession;
-    const acc = Math.round((sess.correctCount / Math.max(1, sess.totalScored)) * 100);
-    mainEl.innerHTML = `
-      <div class="lesson-stage">
-        <div class="card celebration-box">
-          <div class="celebration-emoji">🎯</div>
-          <h2 style="margin:0 0 6px;">จบชุดฝึกแล้ว</h2>
-          <p style="margin:0 0 18px;color:var(--ink-muted);">ตอบถูก ${sess.correctCount}/${sess.totalScored} ข้อ (${acc}%) · ${sess.isExplorePractice ? 'โหมดสำรวจอิสระ (ไม่ได้เพิ่มการบ้านเข้าคิว SRS อัตโนมัติ)' : 'นัดทบทวนครั้งถัดไปให้แล้ว'}</p>
-          <div style="display:flex;flex-direction:column;gap:10px;">
-            <button class="btn btn-jade btn-block" data-action="quick">ฝึกสั้น ๆ อีกชุด</button>
-            <button class="btn btn-soft btn-block" data-action="exit-session">พักก่อน</button>
-          </div>
-        </div>
-      </div>
-    `;
+  function renderSrsQuizDone(){
+    const s=activeSession, mistakes=[...new Set(s.missed)], next=getNextRecommendedLevel();
+    const due=S.getDueItems(S.getActivePoolIds(reviewScopeNow())).length;
+
+    const levelButton=next?`<button class="btn ${due||mistakes.length?'btn-soft':'btn-primary'}" data-action="start-level" data-level="${next.num}">${icons('learn')} เรียนต่อเลเวล ${next.num}</button>`:'';
+    mainEl.innerHTML=`<div class="lesson-stage"><section class="card celebration-box">
+      <div class="seal-done">${icons(mistakes.length?'review':'check')}</div>
+      <h2>ตอบถูก ${s.correctCount} จาก ${s.totalScored} ข้อ</h2>
+      ${s.helped?`<p>ใช้คำใบ้ ${s.helped} ข้อ</p>`: ''}
+      ${mistakes.length?`<div class="recap"><h3>ทวนสิ่งที่พลาด</h3>${mistakes.map(id=>{
+        const i=C.getItem(id);
+        return `<button data-action="open-detail" data-id="${id}"><b lang="zh-Hans">${esc(i.hanzi)}</b><span>${esc(i.pinyin)}<small>${esc(i.meaning)}</small></span>${icons('card')}</button>`;
+      }).join('')}</div>`:''}
+      ${s.sentenceMiss?`<div class="explain">${esc(s.quizQuestions.find(q=>q.scene).scene.tip)}</div>`:''}
+      <p>${s.isExplorePractice?'ชุดสำรวจไม่เพิ่มคำเข้าคิวอัตโนมัติ':mistakes.length?'นัดคำที่พลาดอีกครั้งใน 10 นาที ลองฝึกด้วยโจทย์อีกแบบก่อนได้':due?`ยังมีอีก ${due} คำที่ถึงนัด`:'ครบชุดแล้ว ลองใช้คำในบทถัดไปได้เลย'}</p>
+      ${next && !s.isExplorePractice && !mistakes.length && !due?`<div class="next-words"><small>เลเวล ${next.num} · ${kinds[next.kind]}</small><b lang="zh-Hans">${next.items.slice(0,4).map(i=>i.hanzi).join('　')}</b></div>`:''}
+      <div class="stack">
+        ${mistakes.length?'<button class="btn btn-jade" data-action="missed-only">ลองใหม่เฉพาะคำที่พลาด</button>':''}
+        ${!s.isExplorePractice?(due?`<button class="btn ${mistakes.length?'btn-soft':'btn-primary'}" data-action="due-only">ทวนคำที่ถึงนัดต่อ</button>`:levelButton+'<button class="btn btn-soft" data-action="start-srs-quiz">ฝึกชุดผสมต่อ</button>'):''}
+        <button class="btn text-only" data-action="exit-session">พักก่อน</button>
+      </div></section></div>`;
   }
 
   // ==================== TAB 3: BUILDING BLOCK LAB ====================
+  function availableTiles(){
+    const st=S.getState(), frontier=Math.max(C.firstStep[4],S.getFrontierLevel());
+    return C.LAB_TILES.filter(t=>labShowAllTiles||st.settings.unlockAll||st.srs[t.id]||(t.levelNum>0&&t.levelNum<=frontier));
+  }
   function renderLabTab() {
     const st = S.getState();
-    const learnedIds = S.getLearnedItems(C.ITEMS.map((i) => i.id));
-    const unlockedTiles = C.LAB_TILES.filter(
-      (t) => labShowAllTiles || st.settings.unlockAll || learnedIds.includes(t.id) || t.levelNum <= C.firstStep[4]
-    );
+    const unlockedTiles=availableTiles();
 
     const slotsHTML = [0, 1, 2].map((idx) => {
       const ch = labSlots[idx] || '';
@@ -1347,7 +1465,7 @@
 
     mainEl.innerHTML = `
       <div class="section-header">
-        <h2>🧩 ห้องทดลองประกอบคำ</h2>
+        <h2>ประกอบคำ</h2>
         <span class="compound-count-chip">ค้นพบ ${st.discoveredLab.length}/${C.LAB_RECIPES.length}</span>
       </div>
 
@@ -1370,10 +1488,13 @@
             ${labShowAllTiles ? 'แสดงเฉพาะที่เรียนแล้ว' : `แสดงทุกตัวต่อ (${C.LAB_TILES.length})`}
           </button>
         </div>
+        <input id="tile-search" class="search-input" type="search" placeholder="ค้นหาตัวต่อด้วยอักษรจีน พินอิน หรือไทย" aria-label="ค้นหาตัวต่อ">
         <div class="lab-palette">${paletteHTML}</div>
+        <p class="hidden" id="no-tiles">ไม่พบตัวต่อ ลองเปิดตัวต่อทั้งหมด</p>
       </div>
 
       <div class="card">
+        ${discoveredChips?'<button class="btn btn-jade btn-sm" data-action="lab-drill">ฝึกคำที่ค้นพบ</button>':''}
         <strong style="display:block;font-size:14.5px;margin-bottom:8px;">🏆 สมุดสะสมคำที่ค้นพบ (${st.discoveredLab.length})</strong>
         ${discoveredChips ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">${discoveredChips}</div>` : `<p style="margin:0;font-size:13px;color:var(--ink-muted);">ลองกด 火 + 山 แล้วกด "ประกอบร่าง!" เพื่อเริ่มต้นสะสมได้เลยครับ!</p>`}
       </div>
@@ -1392,15 +1513,26 @@
     return known;
   }
 
+  const searchKeys=new WeakMap();
+  function matchesSearch(it,q,pyQuery){
+    if(!q) return true;
+    if(!searchKeys.has(it)) searchKeys.set(it,[
+      stripToneMarks([it.hanzi,it.meaning,it.pinyin,it.thaiRead].join(' ')),
+      Q.flat(it.pinyin),Q.numbered(it)
+    ]);
+    const [plain,letters,numbered]=searchKeys.get(it);
+    return plain.includes(q)||Boolean(pyQuery&&(letters.includes(pyQuery)||numbered.includes(pyQuery)));
+  }
   function renderLibraryCardsHTML(sourceList = null) {
     const st = S.getState();
     const q = stripToneMarks(libSearch.trim());
     const pyQuery = Q.flat(libSearch.trim());
-    const pool = sourceList || (C.CORE_ITEMS || C.ITEMS);
+    const pool = sourceList || (['all','stars','mastered','idiom'].includes(libFilter)?C.ALL_ITEMS:C.CORE_ITEMS);
 
+    const stars=new Set(st.stars);
     const filtered = pool.filter((it) => {
       if (!sourceList) {
-        if (libFilter === 'stars' && !st.stars.includes(it.id)) return false;
+        if (libFilter === 'stars' && !stars.has(it.id)) return false;
         if (libFilter === 'block' && it.type !== 'block') return false;
         if (libFilter === 'compound' && it.type !== 'compound') return false;
         if (libFilter === 'idiom' && it.type !== 'idiom') return false;
@@ -1411,20 +1543,20 @@
         if (libFilter === 'mastered' && S.getMasteryLevel(it.id) !== 'mastered') return false;
       }
 
-      if (!q) return true;
-      return (
-        it.hanzi.includes(libSearch.trim()) ||
-        stripToneMarks(it.pinyin).includes(q) ||
-        (pyQuery && (Q.flat(it.pinyin).includes(pyQuery) || Q.numbered(it).includes(pyQuery))) ||
-        it.meaning.toLowerCase().includes(q) ||
-        (it.thaiRead || '').toLowerCase().includes(q)
-      );
+      return matchesSearch(it,q,pyQuery);
     });
 
     if (!filtered.length) {
       return `<div class="card" style="text-align:center;color:var(--ink-muted);">ไม่พบคำที่ค้นหา ลองเปลี่ยนคำค้นหรือตัวกรองดูนะครับ</div>`;
     }
 
+    if(q){
+      // Direct matches come before longer words that happen to contain the query.
+      const rank=i=>i.hanzi===q?0:Q.numbered(i)===pyQuery||Q.flat(i.pinyin)===pyQuery?1:
+        i.meaning.split('/').some(m=>m.trim().toLowerCase()===q)?2:3;
+      const ranks=new Map(filtered.map(i=>[i.id,rank(i)]));
+      filtered.sort((a,b)=>ranks.get(a.id)-ranks.get(b.id));
+    }
     const slice = filtered.slice(0, libLimit);
     const cardsHTML = slice.map((it) => {
       const mastery = S.getMasteryLevel(it.id);
@@ -1456,7 +1588,7 @@
       return `
         <div class="section-header" style="margin-bottom:10px;">
           <button class="btn btn-soft btn-sm" data-action="close-explore-col">← รวมคอลเลกชัน</button>
-          <button class="btn btn-primary btn-sm" data-action="explore-visual-game" data-col="${esc(col.id)}">🎨 เล่นเกมภาพหมวดนี้</button>
+          <button class="btn btn-primary btn-sm" data-action="explore-visual-game" data-col="${esc(col.id)}">ฝึกคำหมวดนี้</button>
         </div>
         <div class="card" style="margin-bottom:12px;padding:15px;">
           <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">
@@ -1467,7 +1599,7 @@
             </div>
           </div>
         </div>
-        <div class="explore-note">🧭 คำในหมวดนี้เลือกสำรวจและเล่นเกมภาพได้อย่างสบายใจ — ระบบจะ <b>ไม่เพิ่มเข้าคิวทบทวนอัตโนมัติ</b> จนกว่าคุณจะกด "+ เก็บเข้าคิวทบทวน" ในการ์ดที่อยากจำเอง</div>
+        <div class="explore-note">🧭 คำในหมวดนี้เลือกสำรวจและทำแบบฝึกได้อย่างสบายใจ — ระบบจะ <b>ไม่เพิ่มเข้าคิวทบทวนอัตโนมัติ</b> จนกว่าคุณจะเลือก “เพิ่มเข้าคิวทบทวน” ในการ์ดที่อยากจำเอง</div>
         <div class="search-row">
           <input id="lib-search-input" class="search-input" type="search" placeholder="ค้นหาในหมวด ${esc(col.title)}..." value="${esc(libSearch)}" />
         </div>
@@ -1492,13 +1624,13 @@
         </div>
         <div style="display:flex;gap:8px;margin-top:auto;">
           <button class="btn btn-soft btn-sm" style="flex:1;" data-action="open-explore-col" data-col="${esc(col.id)}">เปิดสำรวจ</button>
-          <button class="btn btn-primary btn-sm" style="flex:1;" data-action="explore-visual-game" data-col="${esc(col.id)}">🎨 เกมภาพ</button>
+          <button class="btn btn-primary btn-sm" style="flex:1;" data-action="explore-visual-game" data-col="${esc(col.id)}">ลองฝึก</button>
         </div>
       </div>
     `).join('');
 
     return `
-      <div class="explore-note">🌿 <b>คลังคำศัพท์ต่อยอด (${(C.EXPLORE_ITEMS || []).length} คำ)</b> — หยิบมาอ่านเล่นหรือเล่นเกมภาพก่อนนอนตามหัวข้อที่ชอบได้โดยไม่เพิ่มการบ้านค้างในคิวทบทวน SRS ครับ</div>
+      <div class="explore-note">🌿 <b>คลังคำศัพท์ต่อยอด (${(C.EXPLORE_ITEMS || []).length} คำ)</b> — หยิบมาอ่านเล่นหรือทำแบบฝึกก่อนนอนตามหัวข้อที่ชอบได้โดยไม่เพิ่มการบ้านค้างในคิวทบทวน SRS ครับ</div>
       <div class="explore-grid">${cards}</div>
     `;
   }
@@ -1526,7 +1658,7 @@
       const it = entry.primaryItem;
       const known = knownSet.has(entry.char);
       const hasPic = P.has(entry.char);
-      const py = it && it.hanzi === entry.char ? it.pinyin : (it ? it.pinyin.split(' ')[0] : '');
+      const py = it ? it.pinyin.split(' ')[Array.from(it.hanzi).indexOf(entry.char)]||'' : '';
       return `
         <button class="atlas-cell ${known ? 'known' : ''} ${hasPic ? 'has-pic' : ''}" data-action="open-detail" data-id="${esc(it ? it.id : '')}" title="${esc(entry.char)} · ${esc(it ? it.meaning : '')} (${entry.words.length} คำ)">
           <span class="ac-ch" lang="zh-Hans">${esc(entry.char)}</span>
@@ -1560,26 +1692,10 @@
   }
 
   function renderLibraryTab() {
-    const coreCount = (C.CORE_ITEMS || C.ITEMS).length;
-    const exploreCount = (C.EXPLORE_ITEMS || []).length;
-    const charCount = (C.CHAR_ATLAS && C.CHAR_ATLAS.all.length) || 0;
-
-    const subtabs = `
-      <div class="lib-subtabs">
-        <button class="lib-subtab ${libMode === 'core' ? 'active' : ''}" data-action="lib-mode" data-mode="core">
-          📚 คลังศัพท์หลัก
-          <small>${coreCount.toLocaleString()} คำ · HSK 1–4</small>
-        </button>
-        <button class="lib-subtab ${libMode === 'explore' ? 'active' : ''}" data-action="lib-mode" data-mode="explore">
-          🧭 สำรวจต่อยอด
-          <small>${exploreCount.toLocaleString()} คำ · 7 หมวด</small>
-        </button>
-        <button class="lib-subtab ${libMode === 'atlas' ? 'active' : ''}" data-action="lib-mode" data-mode="atlas">
-          🧱 แผนที่อักษร
-          <small>${charCount.toLocaleString()} ตัว (3 ส่วน)</small>
-        </button>
-      </div>
-    `;
+    const coreCount=C.ALL_ITEMS.length;
+    const subtabs=`<select aria-label="เลือกคลัง" class="goal-select" id="collection">
+      ${[['core','คำศัพท์'],['explore','สำรวจตามหมวด'],['atlas','แผนที่อักษร']].map(([k,v])=>`<option value="${k}" ${libMode===k?'selected':''}>${v}</option>`).join('')}
+    </select>`;
 
     let body = '';
     if (libMode === 'explore') {
@@ -1603,25 +1719,24 @@
         const ch = C.CHAPTERS.find((x) => x.id === libFilter);
         filters.unshift({ id: libFilter, label: `บท ${ch ? ch.number : ''}: ${ch ? ch.title : libFilter}` });
       }
-      const pillsHTML = filters
-        .map((f) => `<button class="filter-pill ${libFilter === f.id ? 'active' : ''}" data-action="lib-filter" data-filter="${f.id}">${f.label}</button>`)
-        .join('');
+      const pillsHTML=`<select aria-label="กรองคำศัพท์" class="goal-select" id="word-filter">
+        ${filters.map(f=>`<option value="${f.id}" ${libFilter===f.id?'selected':''}>${esc(f.label)}</option>`).join('')}
+      </select>`;
 
       body = `
         <div class="search-row">
-          <input id="lib-search-input" class="search-input" type="search" placeholder="ค้นหาจาก ${coreCount.toLocaleString()} คำหลัก (จีน / พินอิน / ไทย)..." value="${esc(libSearch)}" />
+          <input id="lib-search-input" class="search-input" type="search" placeholder="ค้นหาด้วยอักษรจีน พินอิน หรือไทย" value="${esc(libSearch)}" />
         </div>
-        <div class="filter-pills">${pillsHTML}</div>
+        <div class="filter-line">${pillsHTML}</div>
         <div id="lib-results-container">${renderLibraryCardsHTML()}</div>
       `;
     }
 
     mainEl.innerHTML = `
       <div class="section-header">
-        <h2>📚 คลังศัพท์ &amp; สำรวจ</h2>
-        <button class="btn btn-soft btn-sm" data-action="open-tone-guide">🎵 4 วรรณยุกต์</button>
+        <h2>คลังศัพท์</h2>
+        ${subtabs}
       </div>
-      ${subtabs}
       ${body}
     `;
 
@@ -1629,7 +1744,7 @@
     if (input) {
       input.addEventListener('input', (e) => {
         libSearch = e.target.value;
-        libLimit = 90;
+        libLimit=24;
         atlasLimit = 120;
         if (libMode === 'atlas') {
           const caret = e.target.selectionStart;
@@ -1648,12 +1763,14 @@
   }
 
   function insightHTML(st) {
+    const focus=suggestion();
     const stats=Object.entries(st.skills).filter(([,r])=>r.total).sort((a,b)=>a[1].ok/a[1].total-b[1].ok/b[1].total);
     const delayed=Object.values(st.daily).reduce((r,d)=>[r[0]+d.remembered,r[1]+d.delayed],[0,0]);
     const checks=st.completedLevels.filter(n=>C.getLevel(n).kind==='check').length;
     return `<section class="card insights"><h3>จำได้เมื่อกลับมาทบทวน</h3>
       <strong>${delayed[1]?`${pct(...delayed)}% · ${delayed[0]} / ${delayed[1]} ข้อ`:'ยังไม่มีผลทบทวนข้ามวัน'}</strong>
       <p>นับข้อฝึกคำเดี่ยวที่ถึงกำหนดและห่างจากครั้งก่อนอย่างน้อย 20 ชั่วโมง รวมข้อเลือกตอบ ไม่นับการเปิดภาพใบ้หรือประเมินตัวเอง</p>
+      ${focus?`<button class="btn btn-jade btn-block" data-action="focus-skill" data-kind="${focus[0]}">ฝึก${skillLabels[focus[0]]}เพิ่ม · ช่วงล่าสุดถูก ${focus[1].ok}/${focus[1].total}</button>`:''}
       <h3>ความแม่นยำแต่ละทักษะ</h3>
       ${stats.map(([k,r])=>`<div class="skill-line"><span>${skillLabels[k]}</span><div class="track"><i style="width:${pct(r.ok,r.total)}%"></i></div><b>${r.ok}/${r.total}</b></div>`).join('')||'<p>ทำแบบฝึกหัดเพื่อเริ่มเก็บสถิติ</p>'}
       <p>ผ่านด่านทดสอบสะสม ${checks}/60 ด่าน · ข้ามไว้ ${st.placedOutThrough-st.completedLevels.filter(n=>n<=st.placedOutThrough).length} เลเวล</p>
@@ -1662,10 +1779,10 @@
   }
   function reviewExtras(){
     const st=S.getState(),weak=getWeak();
-    return `<div class="card fixes"><h3>ฝึกเฉพาะคำของฉัน</h3>
-      <p>คำที่ตอบผิดจะอยู่ที่นี่จนกว่าจะตอบถูกชดเชยครบ ฝึกครั้งละไม่เกิน 6 คำ</p>
+    return `<div class="card fixes"><h3>แก้จุดที่ยังจำสับสน</h3>
+      <p>คำที่พลาดจะอยู่ที่นี่จนกว่าจะตอบได้เองเมื่อถึงนัด ฝึกครั้งละไม่เกิน 6 คำ</p>
       <div class="tokens">${weak.slice(0,8).map(id=>`<button data-action="open-detail" data-id="${id}">${C.getItem(id).hanzi}</button>`).join('')}</div>
-      <div class="btn-group"><button class="btn btn-primary" data-action="weak" ${weak.length?'':'disabled'}>แก้คำผิด (${weak.length})</button>
+      <div class="btn-group"><button class="btn btn-soft" data-action="weak" ${weak.length?'':'disabled'}>แก้คำผิด (${weak.length})</button>
       <button class="btn btn-soft" data-action="star-drill" ${st.stars.length?'':'disabled'}>คำติดดาว (${st.stars.length})</button></div>
     </div>`;
   }
@@ -1704,6 +1821,7 @@
       `;
     }).join('');
 
+    const fold=(key,label)=>`<details id="${key}" class="fold" ${mainEl.querySelector('#'+key)?.open?'open':''}><summary>${label}${icons('down')}</summary><div class="fold-body">`;
     const voices = A.getVoices();
     const voiceOpts = [
       `<option value="">อัตโนมัติ (แนะนำเสียงจีนกลางที่ดีที่สุด)</option>`,
@@ -1712,19 +1830,23 @@
 
     mainEl.innerHTML = `
       <div class="section-header">
-        <h2>📊 สถิติ &amp; ตั้งค่า</h2>
-        <button class="btn btn-outline btn-sm" data-action="open-placement">🎯 วัดระดับ</button>
+        <h2>ของฉัน</h2>
+        <button class="btn btn-outline btn-sm" data-action="open-placement">วัดระดับ</button>
       </div>
 
+      ${goalHTML()}
+      <div class="my-summary">${st.streak.count?'ฝึกต่อเนื่อง '+S.getActiveStreak()+' วัน · ':''}${st.xp} XP</div>
       <div class="srs-summary-grid" style="grid-template-columns:repeat(2,1fr);">
         <div class="stat-mini"><div class="val" style="color:var(--red);">${learnedCount}</div><div class="lbl">คำในคิวฝึก</div></div>
-        <div class="stat-mini"><div class="val" style="color:var(--blue);">${knownCharCount} / ${totalAtlasChars}</div><div class="lbl">ตัวอักษรที่รู้จัก</div></div>
+        <div class="stat-mini"><div class="val" style="color:var(--blue);">${knownCharCount} / ${totalAtlasChars}</div><div class="lbl">ตัวอักษรที่เคยฝึก</div></div>
         <div class="stat-mini"><div class="val" style="color:var(--jade);">${st.completedLevels.length}/${C.LEVELS.length}</div><div class="lbl">เลเวลที่ผ่าน</div></div>
         <div class="stat-mini"><div class="val" style="color:var(--gold);">${masteredCount}</div><div class="lbl">จำแม่นแล้ว</div></div>
       </div>
 
+      <div class="home-menu">
+      ${fold('all-stats','ผลการเรียนและทักษะ')}
       <div class="card" style="margin-bottom:14px;">
-        <strong style="font-size:15px;display:block;margin-bottom:4px;">🎓 ความคืบหน้าแต่ละระดับ HSK 1–4</strong>
+        <strong style="font-size:15px;display:block;margin-bottom:4px;"> ความคืบหน้าแต่ละระดับ HSK 1–4</strong>
         ${tierRows}
       </div>
 
@@ -1733,11 +1855,10 @@
         <div class="week-bars">${weekHTML}</div>
       </div>
       ${insightHTML(st)}
-
-      <div class="card" style="margin-bottom:14px;">
-        <strong style="font-size:16px;display:block;margin-bottom:4px;">ตั้งค่าการเรียนรู้และเสียง</strong>
+      </div></details>
+      ${fold('preferences','การเรียนและเสียง')}
         <div class="setting-row">
-          <div><label>ฝึกแบบสบาย ๆ</label><small>ซ่อน XP สถิติต่อเนื่อง และวงเป้าหมายระหว่างฝึก</small></div>
+          <div><label>โหมดเรียบง่าย</label><small>ซ่อนคะแนนและเป้าหมายประจำวัน</small></div>
           <button class="toggle-switch ${st.settings.focusMode?'on':''}" role="switch" aria-label="ฝึกแบบสบาย ๆ" aria-checked="${st.settings.focusMode}" data-action="toggle-setting" data-key="focusMode"></button>
         </div>
         <div class="setting-row"><label for="theme-mode">รูปแบบหน้าจอ</label>
@@ -1804,13 +1925,9 @@
           <div><label>ปลดล็อกครบทุก 500 เลเวล (โหมดอิสระ)</label><small>เลือกเรียนเลเวลใดก็ได้ทันทีในทุก HSK</small></div>
           <button class="toggle-switch ${st.settings.unlockAll ? 'on' : ''}" data-action="toggle-setting" data-key="unlockAll" role="switch" aria-label="โหมดอิสระ" aria-checked="${st.settings.unlockAll}"></button>
         </div>
-      </div>
-
-      <div class="card" style="margin-bottom:14px;">
-        <strong style="font-size:15px;display:block;margin-bottom:6px;">💾 สำรองและย้ายข้อมูล (คอม ↔ มือถือ/แท็บเล็ต)</strong>
-        <p style="margin:0 0 10px;font-size:13px;color:var(--ink-muted);">
-          ข้อมูลเก็บในเบราว์เซอร์นี้ การล้างข้อมูลเว็บไซต์อาจทำให้ประวัติหาย หากต้องการย้ายความคืบหน้าไปมือถือ แท็บเล็ต Samsung หรือคอมอีกเครื่อง ใช้รหัสย้ายเครื่องหรือไฟล์สำรองได้ทันที:
-        </p>
+      </div></details>
+      ${fold('backups','สำรองและย้ายข้อมูล')}
+        <p>ประวัติอยู่ในเบราว์เซอร์นี้ สำรองไว้ก่อนเปลี่ยนเครื่องหรือล้างข้อมูล</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
           <button class="btn btn-jade btn-sm" data-action="copy-transfer-code">📋 คัดลอกรหัสย้ายเครื่อง</button>
           <button class="btn btn-outline btn-sm" data-action="paste-transfer-code">📥 วางรหัสย้ายเครื่อง</button>
@@ -1821,32 +1938,22 @@
           <button class="btn btn-outline btn-sm" style="color:var(--red);" data-action="reset-all">🗑️ รีเซ็ตทั้งหมด</button>
         </div>
         <input type="file" id="import-file-input" accept="application/json" class="hidden" />
-      </div>
-
-      <div class="card pwa-guide-card">
-        <strong style="font-size:15px;display:block;margin-bottom:8px;">📱 ติดตั้งเป็นแอป (PWA) · รองรับมือถือและ Samsung Galaxy Tab</strong>
+      </div></details>
+      ${fold('install','ติดตั้งแอป')}
         <div class="pwa-status-pills">
           <span class="pwa-pill ${location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? 'ok' : 'warn'}">
             ${location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? '✓ เปิดผ่าน HTTPS/Localhost แล้ว' : '⚠️ ต้องเปิดผ่านลิงก์เว็บ HTTPS (เช่น GitHub Pages)'}
           </span>
           <span class="pwa-pill ${swStatus === 'ready' ? 'ok' : 'warn'}">
-            ${swStatus === 'ready' ? '✓ Service Worker v2.5 พร้อมติดตั้ง' : swStatus === 'file' ? 'เปิดจากไฟล์ตรง (ยังติดตั้งไม่ได้)' : 'กำลังเตรียมระบบออฟไลน์...'}
+            ${swStatus === 'ready' ? '✓ Service Worker v3.0 พร้อมติดตั้ง' : swStatus === 'error'?'โหลดข้อมูลออฟไลน์ไม่สำเร็จ':swStatus === 'file' ? 'เปิดจากไฟล์ตรง (ยังติดตั้งไม่ได้)' : 'กำลังเตรียมระบบออฟไลน์...'}
           </span>
           <span class="pwa-pill ${window.matchMedia && window.matchMedia('(display-mode: standalone)').matches ? 'ok' : ''}">
             ${window.matchMedia && window.matchMedia('(display-mode: standalone)').matches ? '✓ เปิดในโหมดแอปติดเครื่องแล้ว' : 'โหมดเบราว์เซอร์'}
           </span>
         </div>
-        ${deferredInstallPrompt ? `<button class="btn btn-primary btn-block" style="margin-bottom:10px;" data-action="pwa-install">📲 ติดตั้ง ZìLè v2.5 ลงเครื่องนี้ทันที</button>` : ''}
-        <div class="pwa-steps-box">
-          <strong>📌 วิธีติดตั้งบน Samsung Galaxy Tab (เช่น Tab S9 FE):</strong>
-          <ol>
-            <li>เปิดลิงก์เว็บ <b>HTTPS</b> (เช่น GitHub Pages) ใน <b>Google Chrome</b> หรือ <b>Samsung Internet</b> (ห้ามเปิดผ่านแอปแชทหรือไฟล์ .html ในเครื่องตรงๆ)</li>
-            <li><b>ใน Chrome บนแท็บเล็ต:</b> จอแท็บเล็ตจะใช้แถบแบบคอม แตะไอคอน <b>📥 (ติดตั้งแอป)</b> ที่มุมขวาของช่องพิมพ์ URL หรือแตะ <b>⋮ มุมขวาบน → เพิ่มลงหน้าจอหลัก → ติดตั้งแอป</b></li>
-            <li><b>ใน Samsung Internet:</b> แตะไอคอนลูกศรลง <b>↓</b> ในช่อง URL หรือแตะ <b>≡ มุมขวาล่าง → เพิ่มหน้าไปยัง → หน้าจอหลัก</b></li>
-            <li>เวอร์ชัน 2.5 รองรับทั้งแนวตั้ง แนวนอน และแบ่งจอ (Split-Screen / DeX) บนแท็บเล็ตแล้วครับ</li>
-          </ol>
-        </div>
-      </div>
+        ${deferredInstallPrompt ? `<button class="btn btn-primary btn-block" style="margin-bottom:10px;" data-action="pwa-install">📲 ติดตั้ง ZìLè v3.0 ลงเครื่องนี้ทันที</button>` : ''}
+        <p>ใช้รุ่นเว็บผ่าน HTTPS แล้วเลือกติดตั้งหรือเพิ่มลงหน้าจอหลักจากเมนูเบราว์เซอร์ ไฟล์ HTML ที่เปิดโดยตรงใช้เรียนได้โดยไม่ต้องติดตั้ง</p>
+      </div></details></div>
     `;
 
     const selAudioSource = document.getElementById('sel-audio-source');
@@ -1865,7 +1972,7 @@
         if(!confirm('แทนที่ความคืบหน้าบนเครื่องนี้ด้วยข้อมูลจากไฟล์หรือไม่'))return;
         const reader = new FileReader();
         reader.onload = () => {
-          try { S.importJSON(String(reader.result));openChapters.clear();chapterInit=false; showToast('กู้คืนข้อมูลสำเร็จ!'); render(); }
+          try { S.importJSON(String(reader.result));openChapters.clear();chapterInit=false;labSlots=[];labResult=null;reviewScope='auto'; showToast('กู้คืนข้อมูลสำเร็จ!'); render(); }
           catch (_) { showToast('ไฟล์สำรองไม่ถูกต้อง'); }
         };
         reader.readAsText(file);
@@ -1874,7 +1981,7 @@
   }
 
   // ==================== MODALS (DETAIL, 4-TONE STUDIO, PLACEMENT TEST) ====================
-  let modalState = null;
+  let modalState = null, modalOpener=null;
 
   function openDetailModal(itemId) {
     const item = C.getItem(itemId);
@@ -1887,7 +1994,7 @@
       type: 'detail',
       item,
       opacity: S.getState().settings.overlayOpacity,
-      visualMode: 'picto',
+      visualMode: 'concept',
       showTrace: false,
       traceCharIdx: 0,
       showMouth: false,
@@ -1931,6 +2038,9 @@
     A.stop();playToken++;
     modalState=null;
     modalRoot.innerHTML = '';
+    document.querySelector('.app-shell').inert=false;
+    modalOpener?.focus?.({preventScroll:true});
+    modalOpener=null;
     if(activeSession?.showTrace || activeSession?.showMouth)render();
   }
 
@@ -1939,6 +2049,13 @@
     return scores[1]<2?1:scores[2]<2?C.firstStep[21]:scores[3]<2?C.firstStep[41]:scores[4]<2?C.firstStep[96]:C.firstStep[156];
   }
   function renderModal() {
+    const shell=document.querySelector('.app-shell');
+    if(shell) shell.inert=Boolean(modalState);
+    const opener=document.activeElement;
+    if(opener && !modalRoot.contains(opener)) modalOpener=opener;
+    if(typeof requestAnimationFrame==='function') requestAnimationFrame(()=>{
+      if(modalState && !modalRoot.contains(document.activeElement)) modalRoot.querySelector('[data-action=close-modal]')?.focus({preventScroll:true});
+    });
     V.reset();
     if (!modalState) {
       modalRoot.innerHTML = '';
@@ -1964,7 +2081,7 @@
             })}
             <div style="display:flex;gap:8px;margin-top:12px;">
               <button class="btn ${inSrs ? 'btn-soft' : 'btn-jade'} btn-block" data-action="add-to-srs" data-id="${esc(item.id)}">
-                ${inSrs ? '✓ อยู่ในคิวทบทวน SRS แล้ว (ทบทวนทันที)' : '+ เพิ่มเข้าคิวทบทวน SRS'}
+                ${inSrs ? (activeSession?'อยู่ในคิวแล้ว · กลับไปฝึก':'เปิดบัตรคำนี้ทันที') : '+ เพิ่มเข้าคิวทบทวน'}
               </button>
             </div>
           </div>
@@ -2042,24 +2159,24 @@
           <div class="modal-backdrop" data-action="close-modal-backdrop" role="dialog" aria-modal="true" aria-label="สอบวัดระดับและข้ามด่าน">
             <div class="modal-sheet">
               <div class="section-header">
-                <h2 style="font-size:18px;">🎯 สอบวัดระดับ / ข้ามด่านพื้นฐาน</h2>
+                <h2 style="font-size:18px;">เลือกจุดเริ่มเรียน</h2>
                 <button class="icon-btn-sm" aria-label="ปิดหน้าต่าง" data-action="close-modal">✕</button>
               </div>
               <p style="margin:0 0 14px;font-size:14px;color:var(--ink-muted);">
                 ตอบ 12 ข้อเพื่อหาจุดเริ่ม หรือเลือกระดับด้วยตัวเอง ย้อนกลับได้ทุกเมื่อ ด่านที่ข้ามจะไม่นับเป็นด่านที่ผ่าน
               </p>
 
-              <button class="btn btn-primary btn-block" style="margin-bottom:14px;" data-action="placement-start">🚀 เริ่มสอบวัดระดับ 12 ข้อ (HSK 1–4)</button>
+              <button class="btn btn-primary btn-block" style="margin-bottom:14px;" data-action="placement-start">วัดระดับ · 12 ข้อ</button>
 
-              <div class="card" style="background:var(--bg-soft);">
-                <strong style="font-size:13.5px;display:block;margin-bottom:8px;">⚡ หรือเลือกข้ามไปเริ่มที่ระดับที่ต้องการทันที:</strong>
+              <details class="fold">
+                <summary>เลือกระดับเอง ${icons('down')}</summary>
                 <div style="display:flex;flex-direction:column;gap:8px;">
                   <button class="btn btn-outline btn-sm btn-block" data-action="placement-jump" data-target="1">HSK 1 · กลับไปเริ่มที่เลเวล 1</button>
                   <button class="btn btn-outline btn-sm btn-block" data-action="placement-jump" data-target="93">HSK 2 · เลเวล 93</button>
                   <button class="btn btn-outline btn-sm btn-block" data-action="placement-jump" data-target="217">HSK 3 · เลเวล 217</button>
                   <button class="btn btn-outline btn-sm btn-block" data-action="placement-jump" data-target="353">HSK 4 · เลเวล 353</button>
                 </div>
-              </div>
+              </details>
             </div>
           </div>
         `;
@@ -2084,7 +2201,7 @@
               <h3 style="margin:0 0 12px;font-size:16.5px;">${esc(q.ask)}</h3>
               <div class="quiz-stimulus" style="margin-bottom:14px;">
                 <div style="font-family:var(--font-zh);font-size:28px;font-weight:800;text-align:center;">${esc(q.zh)}</div>
-                <button class="btn btn-soft btn-sm" style="margin-top:8px;" data-action="speak" data-text="${esc(q.zh)}">🔊 ฟังเสียง</button>
+                <button class="btn btn-soft btn-sm" style="margin-top:8px;" data-action="speak" data-text="${esc(q.zh)}">ฟังเสียง</button>
               </div>
               <div class="quiz-options single-col">${opts}</div>
             </div>
@@ -2092,7 +2209,7 @@
         `;
       } else if (modalState.step === 'result') {
         const targetLv = modalState.recommendedLevel;
-        const tierLabel = targetLv >= 353 ? 'HSK 4 (ระดับก้าวหน้า)' : targetLv >= 477 ? 'HSK 3 (ระดับกลาง)' : targetLv >= 93 ? 'HSK 2 (ชีวิตประจำวัน)' : targetLv >= 47 ? 'HSK 1 ตอนปลาย' : 'HSK 1 เริ่มต้น';
+        const tierLabel = targetLv >= 353 ? 'HSK 4 (ระดับก้าวหน้า)' : targetLv >= 217 ? 'HSK 3 (ระดับกลาง)' : targetLv >= 93 ? 'HSK 2 (ชีวิตประจำวัน)' : targetLv >= 47 ? 'HSK 1 ตอนปลาย' : 'HSK 1 เริ่มต้น';
         modalRoot.innerHTML = `
           <div class="modal-backdrop" data-action="close-modal-backdrop" role="dialog" aria-modal="true" aria-label="ผลสอบวัดระดับ">
             <div class="modal-sheet" style="text-align:center;">
@@ -2154,6 +2271,7 @@
       W.destroy();
       if (M) M.destroy();
       activeMouthCtrl = null;
+      if(target.dataset.tab==='review' && activeTab!=='review')reviewScope='auto';
       activeTab = target.dataset.tab;
       activeSession = null;
       window.scrollTo({ top: 0, behavior: 'instant' });
@@ -2166,12 +2284,49 @@
     if(action==='speak'||action==='speak-slow'||action==='peek-part'){playToken++;V.pause();}
 
     switch (action) {
-      case 'quick':quick();break;
+      case 'quick': quick(); break;
+      case 'resume-practice':resumePractice();break;
+      case 'due-only':startSrsQuiz(true);break;
+      case 'focus-skill':{
+        const focus=target.dataset.kind,scope=reviewScopeNow();
+        const ids=S.buildReviewQueue({scope,count:6,filter:i=>Q.allowed(i,focus)});
+        drill(ids,{scope,focus});break;
+      }
+      case 'story-drill':{
+        const ids=activeSession.story.vocab.map(h=>C.getByHanzi(h)?.id).filter(Boolean);
+        drill([...new Set(ids)].slice(0,12));break;
+      }
+      case 'review-scope':
+        A.playSfx('tap');
+        reviewScope = target.dataset.scope || 'auto';
+        renderReviewTab();
+        break;
+      case 'morph-picto': {
+        const card = target.closest('.study-card');
+        const slider = card && card.querySelector('[data-action="overlay-slider"]');
+        const artLayer = card && card.querySelector('.picto-art-layer');
+        if (!slider || !artLayer) break;
+        A.playSfx('flip');
+        let frame = 0;
+        const totalFrames = 44;
+        const anim = () => {
+          frame++;
+          // Smooth pulse: 100% illustration -> 8% pure Hanzi -> pause -> 88% overlay!
+          const p = frame / totalFrames;
+          const val = p < 0.45 ? Math.round(100 - (p / 0.45) * 92) : p < 0.65 ? 8 : Math.round(8 + ((p - 0.65) / 0.35) * 80);
+          slider.value = String(val);
+          artLayer.style.opacity = String(val / 100);
+          if (frame < totalFrames && artLayer.isConnected) requestAnimationFrame(anim);
+        };
+        requestAnimationFrame(anim);
+        break;
+      }
       case 'start-visual-mode': {
         A.playSfx('tap');
-        const learned = S.getLearnedItems(keys).map((id) => C.getItem(id)).filter(Boolean);
-        const pool = learned.length >= 6 ? learned : (C.CORE_ITEMS || C.ITEMS).filter((x) => x.tierId === 'hsk1' || x.tierId === 'hsk2');
-        const qs = Q.buildVisualDeck(pool, 6);
+        const visIds = S.buildReviewQueue({ count: 9, scope: activeTab === 'review' ? reviewScope : 'auto', filter: (it) => Boolean(it && VIS && VIS.isStrongPictureItem(it)) });
+        const visItems = visIds.map(id => C.getItem(id)).filter(Boolean);
+        const qs=Q.buildVisualDeck(visItems,6);
+        if(!qs.length){showToast('ชุดนี้ยังไม่มีภาพ ลองฝึกแบบผสมแทน');return quick();}
         beginQuiz(qs);
         break;
       }
@@ -2180,7 +2335,9 @@
         const chId = target.dataset.chapter;
         const ch = C.CHAPTERS.find((c) => c.id === chId);
         const chItems = [...(ch ? ch.levels.flatMap((l) => l.items) : []), ...(C.getChapterBonus ? C.getChapterBonus(chId) : [])];
-        const qs = Q.buildVisualDeck(chItems, 6);
+        const unique=[...new Map(chItems.map(i=>[i.id,i])).values()];
+        const deck=Q.buildVisualDeck(shuffle(unique),6);
+        const qs=deck.length>=4?deck:Q.buildReviewSession(shuffle(unique),{count:6,includeSentence:false});
         beginQuiz(qs);
         break;
       }
@@ -2190,7 +2347,7 @@
         libMode = 'core';
         libFilter = target.dataset.chapter;
         libSearch = '';
-        libLimit = 90;
+        libLimit=24;
         render();
         top();
         break;
@@ -2198,7 +2355,7 @@
         A.playSfx('tap');
         libMode = target.dataset.mode;
         libSearch = '';
-        libLimit = 90;
+        libLimit=24;
         atlasLimit = 120;
         if (libMode !== 'explore') activeExploreColId = null;
         renderLibraryTab();
@@ -2207,7 +2364,7 @@
         A.playSfx('tap');
         activeExploreColId = target.dataset.col;
         libSearch = '';
-        libLimit = 90;
+        libLimit=24;
         renderLibraryTab();
         top();
         break;
@@ -2221,9 +2378,9 @@
         A.playSfx('tap');
         const col = (C.EXPLORE_COLLECTIONS || []).find((c) => c.id === target.dataset.col);
         if (!col || !col.items.length) return;
-        const qs = Q.buildVisualDeck(col.items, 6);
-        beginQuiz(qs);
-        if (activeSession) activeSession.isExplorePractice = true;
+        const deck=Q.buildVisualDeck(shuffle(col.items),6);
+        const qs=deck.length>=4?deck:Q.buildReviewSession(shuffle(col.items).slice(0,6),{count:6,includeSentence:false});
+        beginQuiz(qs,null,{isExplorePractice:true});
         break;
       }
       case 'atlas-band':
@@ -2245,13 +2402,13 @@
         const quiet=!S.getState().settings.quiet;V.reset();
         stopStoryPlayback();S.updateSettings({quiet});uiPrefs();
         if(quiet)skipAudio();
-        if(activeSession?.mode==='story')render();
+        if(activeSession?.mode==='story'||!activeSession)render();
         showToast(quiet?'เปิดโหมดเงียบ · ฝึกด้วยการอ่าน':'เปิดเสียงแล้ว');
         break;
       }
-      case 'missed-only':drill([...new Set(activeSession.missed)]);break;
-      case 'weak':drill(getWeak());break;
-      case 'star-drill':drill(shuffle(S.getState().stars));break;
+      case 'missed-only':drill([...new Set(activeSession.missed)],{explore:activeSession.isExplorePractice});break;
+      case 'weak':drill(S.buildReviewQueue({scope:'weak',count:6}),{scope:'weak'});break;
+      case 'star-drill':drill(S.buildReviewQueue({scope:'stars',count:8}),{scope:'stars'});break;
       case 'star':{
         S.star(target.dataset.id);
         const chosen=S.getState().stars.includes(target.dataset.id);
@@ -2281,6 +2438,7 @@
 
 
       case 'go-tab':
+        if(target.dataset.tab==='review')reviewScope='auto';
         A.playSfx('tap');
         stopStoryPlayback();
         activeTab = target.dataset.tab;
@@ -2292,12 +2450,15 @@
         const tierId = target.dataset.tier;
         A.playSfx('tap');
         S.setActiveTier(tierId);
+        const course=mainEl.querySelector('#course-list');
+        if(course)course.open=true;
         // Auto-open first chapter of newly chosen tier if none open inside it
         const chs = C.CHAPTERS.filter((c) => c.tierId === tierId);
         if (chs.length && !chs.some((c) => openChapters.has(c.id))) {
           openChapters.add(chs[0].id);
         }
         renderLearnTab();
+        if(tierId==='stories')mainEl.querySelector('#course-list')?.scrollIntoView({block:'start'});
         break;
       }
 
@@ -2478,7 +2639,7 @@
         if (M) M.destroy();
         activeMouthCtrl = null;
         activeSession = null;
-        activeTab = 'review';
+        activeTab = 'review';top();
         render();
         break;
 
@@ -2489,7 +2650,7 @@
           if (M) M.destroy();
           activeMouthCtrl = null;
           activeSession.teachIdx -= 1;S.bookmark(activeSession.level.num,activeSession.teachIdx);top();
-          activeSession.visualMode = 'picto';
+          activeSession.visualMode = 'concept';
           activeSession.showTrace = false;
           activeSession.showMouth = false;
           render();
@@ -2505,7 +2666,7 @@
           activeMouthCtrl = null;
           if (activeSession.teachIdx < activeSession.teachCards.length - 1) {
             activeSession.teachIdx += 1;S.bookmark(activeSession.level.num,activeSession.teachIdx);
-            activeSession.visualMode = 'picto';
+            activeSession.visualMode = 'concept';
             activeSession.showTrace = false;
             activeSession.showMouth = false;
             render();
@@ -2675,13 +2836,22 @@
         }
         break;
       case 'srs-rate': {
-        if (!activeSession || activeSession.mode !== 'srs-flash') return;
+        if (!activeSession || !activeSession.revealed || activeSession.mode !== 'srs-flash') return;
         const qVal = Number(target.dataset.q);
         const curId = activeSession.queue.shift();
         S.reviewCard(curId, qVal);
-        activeSession.doneCount += 1;
-        if (qVal <= 1) { A.playSfx('wrong'); }
-        else {
+        if (qVal <= 1) {
+          A.playSfx('wrong');
+          // Allow one retry after at least two other cards.
+          if (!activeSession.requeued) activeSession.requeued = {};
+          if (activeSession.queue.length>=2 && !activeSession.requeued[curId]) {
+            activeSession.requeued[curId] = (activeSession.requeued[curId] || 0) + 1;
+            activeSession.queue.splice(Math.min(3, activeSession.queue.length), 0, curId);
+          } else {
+            activeSession.doneCount += 1;
+          }
+        } else {
+          activeSession.doneCount += 1;
           A.playSfx('correct');
           if (qVal >= 3 && FX) FX.sparkle(e.clientX, e.clientY, { count: 16 });
         }
@@ -2689,7 +2859,7 @@
         if (M) M.destroy();
         activeMouthCtrl = null;
         top();activeSession.revealed = false;
-        activeSession.visualMode = 'picto';
+        activeSession.visualMode = 'concept';
         activeSession.showTrace = false;
         activeSession.showMouth = false;
         if (!activeSession.queue.length) {
@@ -2741,20 +2911,23 @@
         renderLabTab();
         break;
       }
+      case 'lab-drill':{
+        const known=new Set(S.getState().discoveredLab);
+        drill(S.buildReviewQueue({count:8,filter:i=>known.has(i.id)}));break;
+      }
       case 'lab-hint': {
         const st = S.getState();
-        const learnedIds = S.getLearnedItems(C.ITEMS.map((i) => i.id));
-        const avail = new Set(C.LAB_TILES.filter((t) => labShowAllTiles || st.settings.unlockAll || learnedIds.includes(t.id) || t.levelNum <= C.firstStep[4]).map((t) => t.hanzi));
+        const avail=new Set(availableTiles().map(t=>t.hanzi));
         const cands = C.LAB_RECIPES.filter((r) => !st.discoveredLab.includes(r.id) && r.parts.every((p) => avail.has(p)));
-        const pick = cands.length ? cands[Math.floor(Math.random() * cands.length)] : C.LAB_RECIPES[0];
+        const pick = cands.length ? cands[Math.floor(Math.random() * cands.length)] : null;
+        if(!pick)return showToast('ลองเปิดตัวต่อทั้งหมดเพื่อหาคำใหม่');
         if (pick) showToast(`💡 คำใบ้: ลองผสม "${pick.parts.join(' + ')}" เพื่อสร้าง "${pick.meaning.split('/')[0].trim()}"`);
         break;
       }
 
       // Library & Modals
-      case 'lib-filter': A.playSfx('tap'); libFilter = target.dataset.filter; libLimit = 90; renderLibraryTab(); break;
       case 'lib-load-more': {
-        libLimit += 90;
+        libLimit += 24;
         const c = document.getElementById('lib-results-container');
         const activeCol = libMode === 'explore' && activeExploreColId ? (C.EXPLORE_COLLECTIONS || []).find((x) => x.id === activeExploreColId) : null;
         if (c) c.innerHTML = renderLibraryCardsHTML(activeCol ? activeCol.items : null);
@@ -2766,7 +2939,7 @@
       case 'add-to-srs': {
         const id = target.dataset.id;
         const already = Boolean(S.getState().srs[id]);
-        S.ensureCard(id, true);
+        if(!already) S.ensureCard(id, true);
         if (!already && FX) FX.sparkle(e.clientX, e.clientY, { count: 18 });
         closeModal();
         if(activeSession){showToast('อยู่ในคิวทบทวนแล้ว');updateHUD();return;}
@@ -2804,7 +2977,7 @@
         if (!code) return;
         try {
           if(!confirm('แทนที่ความคืบหน้าบนเครื่องนี้ด้วยข้อมูลจากรหัสนี้หรือไม่'))return;
-          S.importTransferCode(code);openChapters.clear();chapterInit=false;
+          S.importTransferCode(code);openChapters.clear();chapterInit=false;labSlots=[];labResult=null;reviewScope='auto';
           showToast('นำเข้าข้อมูลจากรหัสย้ายเครื่องสำเร็จ!');
           render();
         } catch (err) {
@@ -2833,7 +3006,7 @@
           try{S.resetAll();}catch(e){showToast('บันทึกไม่ได้ ข้อมูลเดิมยังอยู่');break;}
           labSlots = [];
           labResult = null;
-          openChapters.clear();
+          openChapters.clear();chapterInit=false;labSlots=[];labResult=null;reviewScope='auto';reviewScope='auto';
           showToast('รีเซ็ตข้อมูลเรียบร้อยแล้ว');
           render();
         }
@@ -2845,9 +3018,20 @@
 
   document.addEventListener('input', (e) => {
     const el = e.target;
+    if(el.id==='tile-search'){
+      const q=stripToneMarks(el.value.trim());
+      let count=0;
+      for(const btn of mainEl.querySelectorAll('.lab-tile')){
+        const it=C.getByHanzi(btn.dataset.hanzi);
+        const match=matchesSearch(it,q,Q.flat(q));
+        btn.classList.toggle('hidden',!match);
+        if(match) count++;
+      }
+      document.getElementById('no-tiles').classList.toggle('hidden',count>0);
+    }
     if (el && el.dataset && el.dataset.action === 'overlay-slider') {
       const val = Number(el.value);
-      S.updateSettings({ overlayOpacity: val });
+      S.getState().settings.overlayOpacity=val;
       if (modalState && modalState.type === 'detail') modalState.opacity = val;
       if (activeSession) activeSession.opacity = val;
       const card = el.closest('.study-card');
@@ -2857,7 +3041,20 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && modalState) closeModal();
+    if(modalState){if(e.key==='Escape')closeModal();return;}
+    if(!activeSession || e.repeat || e.altKey || e.metaKey || e.ctrlKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
+    let selector;
+    if(e.key==='Escape')selector='[data-action=exit-session]';
+    if(e.key==='Enter' && e.target.tagName!=='BUTTON'){
+      if(activeSession.phase==='quiz'&&activeSession.answered)selector='[data-action=quiz-next]';
+      else if(activeSession.phase==='teach')selector='[data-action=teach-next]';
+      else if(activeSession.mode==='srs-flash')selector='[data-action=srs-reveal]';
+    }
+    if(/^[1-4]$/.test(e.key)){
+      const choice=mainEl.querySelectorAll('[data-action=quiz-pick]:enabled,[data-action=srs-rate]')[Number(e.key)-1];
+      if(choice){e.preventDefault();choice.click();}
+    }
+    if(selector){e.preventDefault();mainEl.querySelector(selector)?.click();}
   });
 
   document.addEventListener('submit',e=>{
@@ -2866,16 +3063,21 @@
     const q=activeSession.quizQuestions[activeSession.quizIdx];
     q.text=document.getElementById('recall-entry').value.trim();
     if(!q.text)return showToast('ลองพิมพ์คำตอบ หรือเลือกดูเฉลย');
-    grade(Q.checkPinyin(q.item,q.text));
+    grade((q.kind==='context' && q.text===q.item.hanzi)||Q.checkPinyin(q.item,q.text));
   });
   document.addEventListener('change',e=>{
-    if(e.target.id==='daily-goal'){S.updateSettings({goal:Number(e.target.value)});renderLearnTab();}
+    if(e.target.dataset?.action==='overlay-slider') S.updateSettings({overlayOpacity:Number(e.target.value)});
+    if(e.target.id==='collection'){
+      libMode=e.target.value; libFilter='all'; libSearch=''; activeExploreColId=null; libLimit=24; atlasLimit=120;renderLibraryTab();
+    }
+    if(e.target.id==='word-filter'){libFilter=e.target.value;libLimit=24;renderLibraryTab();}
+    if(e.target.id==='daily-goal'){S.updateSettings({goal:Number(e.target.value)});renderStatsTab();}
     if(e.target.id==='theme-mode'){S.updateSettings({theme:e.target.value});uiPrefs();}
   });
   function refreshDue(){
     if(document.hidden||activeSession||modalState)return;
     updateHUD();
-    if(['learn','review'].includes(activeTab)&&!mainEl.contains(document.activeElement))render();
+    if(['learn','review'].includes(activeTab)&&!mainEl.querySelector('details[open]')&&!mainEl.contains(document.activeElement))render();
   }
   document.addEventListener('visibilitychange',refreshDue);
   setInterval(refreshDue,60000);
